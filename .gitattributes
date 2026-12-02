@@ -1,0 +1,2 @@
+﻿# Large APK files are attachments on Releases, not repository history.
+*.apk binary
