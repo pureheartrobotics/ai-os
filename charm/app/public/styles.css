@@ -335,6 +335,7 @@ body {
 
 .approval-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 
@@ -350,6 +351,13 @@ body {
 .approval-actions .allow {
   background: rgba(61, 154, 116, 0.9);
   color: #06140f;
+}
+
+/* Remembering a decision is the heavier choice, so it should not look like the
+   safe default: same family, less emphasis than "allow once". */
+.approval-actions .allow-mild {
+  background: rgba(61, 154, 116, 0.28);
+  color: var(--foam);
 }
 
 .approval-actions .deny {

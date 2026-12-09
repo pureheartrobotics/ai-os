@@ -16,6 +16,8 @@
     { "source": "/v1/me/calendar", "destination": "/api/me/calendar" },
     { "source": "/v1/me/calendar/feed", "destination": "/api/me/calendar/feed" },
     { "source": "/v1/me/mail", "destination": "/api/me/mail" },
+    { "source": "/v1/me/audit", "destination": "/api/me/audit" },
+    { "source": "/v1/me/grants", "destination": "/api/me/grants" },
     { "source": "/v1/me/approvals", "destination": "/api/me/approvals" },
     { "source": "/v1/me/approvals/:id", "destination": "/api/me/approvals/:id" }
   ]

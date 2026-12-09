@@ -24,6 +24,10 @@ const healthLine = $("healthLine");
 const viewerLine = $("viewerLine");
 const todaySection = $("today");
 const todayList = $("todayList");
+const grantsSection = $("grants");
+const grantList = $("grantList");
+const auditSection = $("audit");
+const auditList = $("auditList");
 const feedForm = $("feedForm");
 const feedUrl = $("feedUrl");
 const feedLine = $("feedLine");
@@ -121,17 +125,34 @@ async function refreshApprovals() {
       p.textContent = item.summary || `${item.connector}.${item.action}`;
       const actions = document.createElement("div");
       actions.className = "approval-actions";
+
       const allow = document.createElement("button");
       allow.type = "button";
       allow.className = "allow";
-      allow.textContent = "允许";
-      allow.addEventListener("click", () => decideApproval(item.id, true));
+      allow.textContent = "允许一次";
+      allow.addEventListener("click", () => decideApproval(item.id, true, "once"));
+
+      // Remembering a decision is opt-in: the default stays "this once", so no
+      // standing permission is ever created by a single tap.
+      const allowSession = document.createElement("button");
+      allowSession.type = "button";
+      allowSession.className = "allow-mild";
+      allowSession.textContent = "本次对话都允许";
+      allowSession.addEventListener("click", () => decideApproval(item.id, true, "session"));
+
+      const allowAlways = document.createElement("button");
+      allowAlways.type = "button";
+      allowAlways.className = "allow-mild";
+      allowAlways.textContent = "以后都允许";
+      allowAlways.addEventListener("click", () => decideApproval(item.id, true, "always"));
+
       const deny = document.createElement("button");
       deny.type = "button";
       deny.className = "deny";
       deny.textContent = "拒绝";
-      deny.addEventListener("click", () => decideApproval(item.id, false));
-      actions.append(allow, deny);
+      deny.addEventListener("click", () => decideApproval(item.id, false, "once"));
+
+      actions.append(allow, allowSession, allowAlways, deny);
       li.append(p, actions);
       approvalList.append(li);
     }
@@ -140,7 +161,7 @@ async function refreshApprovals() {
   }
 }
 
-async function decideApproval(id, allow) {
+async function decideApproval(id, allow, scope = "once") {
   setBusy(true);
   setMood("thinking", "确认中");
   try {
@@ -149,14 +170,24 @@ async function decideApproval(id, allow) {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ allow }),
+        body: JSON.stringify({ allow, scope }),
         cache: "no-store",
       }
     );
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(detailMessage(data, res.statusText));
-    replyEl.textContent = allow ? "已确认。" : "已拒绝。";
+    // Say what was remembered, so a standing permission is never a surprise.
+    const remembered =
+      allow && scope === "always"
+        ? "已允许，以后这类操作不再问。"
+        : allow && scope === "session"
+          ? "已允许，这次对话里不再问。"
+          : allow
+            ? "已确认。"
+            : "已拒绝。";
+    replyEl.textContent = remembered;
     await refreshApprovals();
+    await refreshGrants();
     setMood("idle", "待命");
   } catch (err) {
     replyEl.textContent = `审批失败：${err.message || err}`;
@@ -165,6 +196,100 @@ async function decideApproval(id, allow) {
     setBusy(false);
   }
 }
+
+/** Standing permissions, with a way to withdraw each one. */
+async function refreshGrants() {
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/grants`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const grants = data.grants || [];
+    grantList.innerHTML = "";
+    if (!grants.length) {
+      grantsSection.hidden = true;
+      return;
+    }
+    grantsSection.hidden = false;
+    for (const grant of grants) {
+      const li = document.createElement("li");
+      const p = document.createElement("p");
+      const scope =
+        grant.scope === "always" ? "长期" : "本次对话";
+      p.textContent = `${grant.connector}.${grant.action}（${scope}）`;
+      const actions = document.createElement("div");
+      actions.className = "approval-actions";
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.className = "deny";
+      stop.textContent = "撤销";
+      stop.addEventListener("click", () => revokeGrant(grant.id));
+      actions.append(stop);
+      li.append(p, actions);
+      grantList.append(li);
+    }
+  } catch {
+    /* the settings panel must never break the main UI */
+  }
+}
+
+async function revokeGrant(id) {
+  setBusy(true);
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/grants`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(await res.text());
+    replyEl.textContent = "已撤销，下次会重新问你。";
+    await refreshGrants();
+    setMood("idle", "待命");
+  } catch (err) {
+    replyEl.textContent = `撤销失败：${err.message || err}`;
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** The audit trail: what was proposed, decided and actually done. */
+async function refreshAudit() {
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/audit?limit=20`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const entries = data.entries || [];
+    auditList.innerHTML = "";
+    if (!entries.length) {
+      auditSection.hidden = true;
+      return;
+    }
+    auditSection.hidden = false;
+    for (const entry of entries) {
+      const li = document.createElement("li");
+      const p = document.createElement("p");
+      const when = new Date(entry.at).toLocaleString("zh-CN", { hour12: false });
+      p.textContent = `${when} · ${AUDIT_LABEL[entry.event] || entry.event}${
+        entry.summary ? `：${entry.summary}` : ""
+      }`;
+      li.append(p);
+      auditList.append(li);
+    }
+  } catch {
+    /* optional panel */
+  }
+}
+
+const AUDIT_LABEL = {
+  proposed: "请求写入",
+  auto_allowed: "按授权直接执行",
+  allowed: "你允许了",
+  denied: "你拒绝了",
+  applied: "已写入",
+  apply_failed: "写入失败",
+  grant_created: "记住授权",
+  grant_revoked: "撤销授权",
+};
 
 async function speak(text) {
   if (!text) return;
@@ -551,4 +676,6 @@ refreshApprovals();
 refreshToday();
 refreshFeed();
 refreshMail();
+refreshGrants();
+refreshAudit();
 setMood("idle", "待命");

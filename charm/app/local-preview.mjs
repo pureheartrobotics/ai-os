@@ -17,6 +17,8 @@ import tts from "./api/me/tts.js";
 import calendar from "./api/me/calendar/index.js";
 import calendarFeed from "./api/me/calendar/feed.js";
 import mail from "./api/me/mail.js";
+import auditTrail from "./api/me/audit.js";
+import grants from "./api/me/grants.js";
 import internalVoice from "./api/internal/voice.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -85,6 +87,18 @@ function match(method, pathname) {
     (pathname === "/v1/me/mail" || pathname === "/api/me/mail")
   ) {
     return mail;
+  }
+  if (
+    method === "GET" &&
+    (pathname === "/v1/me/audit" || pathname === "/api/me/audit")
+  ) {
+    return auditTrail;
+  }
+  if (
+    ["GET", "POST", "DELETE"].includes(method) &&
+    (pathname === "/v1/me/grants" || pathname === "/api/me/grants")
+  ) {
+    return grants;
   }
   if (pathname === "/api/internal/voice") {
     return internalVoice;

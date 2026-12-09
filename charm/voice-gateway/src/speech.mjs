@@ -144,6 +144,52 @@ export function completionReply(intent, { repeatLabel = "" } = {}) {
 }
 
 /**
+ * Approval answers, and how long the answer should last.
+ *
+ * "以后都不用问我" is a different request from "好": it creates a standing
+ * permission. Treating them the same either annoys the user forever or silently
+ * grants more than they meant, so the distinction is explicit here.
+ *
+ * The trailing particle is optional because people say "以后都不用问了" and
+ * "以后不用问" about equally often.
+ */
+const AFFIRM_ALWAYS =
+  /^(以后都(不用|别|不要)?问(我)?了?|以后都同意|一直同意|以后不用确认|记住这个同意|always)[。！!，,\s]*$/i;
+const AFFIRM_SESSION =
+  /^(这次对话都(不用|别|不要)?问(我)?了?|这次都同意|本次都同意)[。！!，,\s]*$/i;
+const AFFIRM = /^(确认一下|确认|同意|好的|好|可以|行|允许|批准|yes|ok)[。！!，,\s]*$/i;
+const DENY = /^(取消|不要|拒绝|算了|不用了|no|cancel)[。！!，,\s]*$/i;
+
+/** @returns {"allow-always"|"allow-session"|"allow"|"deny"|null} */
+export function matchApprovalIntent(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return null;
+  if (AFFIRM_ALWAYS.test(trimmed)) return "allow-always";
+  if (AFFIRM_SESSION.test(trimmed)) return "allow-session";
+  if (AFFIRM.test(trimmed)) return "allow";
+  if (DENY.test(trimmed)) return "deny";
+  return null;
+}
+
+/** Map an intent to the stored scope. Only a positive decision can remember. */
+export function scopeForIntent(intent) {
+  if (intent === "allow-always") return "always";
+  if (intent === "allow-session") return "session";
+  return "once";
+}
+
+/**
+ * The line that tells the user their answer was remembered.
+ * Empty for a one-off decision: saying "记住了" there would be a lie.
+ */
+export function rememberedLine(intent) {
+  const scope = scopeForIntent(intent);
+  if (scope === "always") return "以后这类操作我不再问了，想改可以跟我说。";
+  if (scope === "session") return "这次对话里我不再问了。";
+  return "";
+}
+
+/**
  * What to say after a memory/reminder write is approved or denied.
  *
  * Three distinct outcomes need three distinct sentences: a denied write, a

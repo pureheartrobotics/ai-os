@@ -6,9 +6,12 @@ import {
   confirmationLine,
   followUpPrompt,
   isEcho,
+  matchApprovalIntent,
   matchCompletionIntent,
   normalizeSpeech,
+  rememberedLine,
   rememberSpoken,
+  scopeForIntent,
 } from "../src/speech.mjs";
 
 test("pacer holds the speaking window for the audio length plus tail", async () => {
@@ -61,6 +64,35 @@ test("isEcho keeps genuinely different user speech", () => {
 test("isEcho drops a short sentence of ours that comes back verbatim", () => {
   const list = ["好，记下了。"];
   assert.equal(isEcho("好记下了", list), true);
+});
+
+test("approval answers distinguish one-off from remembered decisions", () => {
+  // Plain agreement covers this action only.
+  assert.equal(matchApprovalIntent("好"), "allow");
+  assert.equal(matchApprovalIntent("确认"), "allow");
+  assert.equal(scopeForIntent("allow"), "once");
+  assert.equal(rememberedLine("allow"), "", "a one-off decision must not claim to be remembered");
+
+  // "以后都不用问" is a request for a standing permission, not a plain yes.
+  assert.equal(matchApprovalIntent("以后都不用问了"), "allow-always");
+  assert.equal(scopeForIntent("allow-always"), "always");
+  assert.match(rememberedLine("allow-always"), /以后/);
+
+  // Scoped to this conversation only.
+  assert.equal(matchApprovalIntent("这次对话都不用问"), "allow-session");
+  assert.equal(scopeForIntent("allow-session"), "session");
+  assert.match(rememberedLine("allow-session"), /这次对话/);
+
+  // Refusal never remembers anything.
+  assert.equal(matchApprovalIntent("不用了"), "deny");
+  assert.equal(scopeForIntent("deny"), "once");
+  assert.equal(rememberedLine("deny"), "");
+});
+
+test("unrelated speech is not mistaken for an approval", () => {
+  for (const text of ["明天天气怎么样", "帮我订个座位", "", "好什么好"]) {
+    assert.equal(matchApprovalIntent(text), null, text);
+  }
 });
 
 test("completion answers are recognised narrowly", () => {

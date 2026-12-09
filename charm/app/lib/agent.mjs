@@ -4,6 +4,8 @@ import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
 import { addReminder, listUntimedReminders, listUpcomingReminders, scheduleReminder } from "./reminders.mjs";
 import { neutralizeField } from "./untrusted.mjs";
+import * as audit from "./audit.mjs";
+import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs";
 import {
   cachedSummary,
   mailConfig,
@@ -283,7 +285,15 @@ export function parseActions(text) {
   return out;
 }
 
-export async function enqueueApprovals(userKey, actions) {
+/**
+ * Turn the model's requested writes into either a pending approval or an
+ * immediately-applied action, depending on standing grants.
+ *
+ * A grant lets a repeated action ("add a reminder") skip the approval prompt. The
+ * decision and its outcome are recorded either way, so "why did it write this
+ * without asking" always has an answer.
+ */
+export async function enqueueApprovals(userKey, actions, { sessionId = null } = {}) {
   await sql(
     `delete from charm_approvals
      where user_key = $1
@@ -295,18 +305,49 @@ export async function enqueueApprovals(userKey, actions) {
     "select count(*)::int as n from charm_approvals where user_key = $1 and status = 'pending'",
     [userKey]
   );
-  const room = Math.max(0, MAX_PENDING_APPROVALS - Number(counted[0]?.n || 0));
+  let room = Math.max(0, MAX_PENDING_APPROVALS - Number(counted[0]?.n || 0));
   const ids = [];
-  for (const a of actions.slice(0, room)) {
-    const id = `appr_${randomBytes(6).toString("hex")}`;
+
+  for (const a of actions) {
     const { connector, action } = CONNECTOR_FOR[a.name] || {};
     if (!connector) continue;
+
+    const covering = await findGrant(userKey, { connector, action, sessionId });
+    if (covering) {
+      const item = { connector, action, payload: a.payload, summary: a.summary };
+      const applied = await applyApproval(userKey, item);
+      await audit.record(userKey, "auto_allowed", {
+        connector,
+        action,
+        summary: a.summary,
+        decision: "allowed",
+        scope: covering.scope,
+        detail: { grantId: covering.id, applied: applied?.ok ?? false },
+      });
+      await audit.record(userKey, applied?.ok ? "applied" : "apply_failed", {
+        connector,
+        action,
+        summary: a.summary,
+        detail: { via: "grant", result: applied || null },
+      });
+      continue;
+    }
+
+    if (room <= 0) break;
+    const id = `appr_${randomBytes(6).toString("hex")}`;
     await sql(
-      `insert into charm_approvals (id, user_key, connector, action, payload, summary, status)
-       values ($1, $2, $3, $4, $5::jsonb, $6, 'pending')`,
-      [id, userKey, connector, action, JSON.stringify(a.payload), a.summary]
+      `insert into charm_approvals (id, user_key, connector, action, payload, summary, status, session_id)
+       values ($1, $2, $3, $4, $5::jsonb, $6, 'pending', $7)`,
+      [id, userKey, connector, action, JSON.stringify(a.payload), a.summary, sessionId]
     );
+    await audit.record(userKey, "proposed", {
+      connector,
+      action,
+      summary: a.summary,
+      detail: { approvalId: id, sessionId },
+    });
     ids.push(id);
+    room -= 1;
   }
   return ids;
 }
@@ -519,15 +560,31 @@ function httpError(message, status) {
   return err;
 }
 
-export async function resolveApproval(userKey, approvalId, allow) {
+/**
+ * Resolve one pending approval.
+ *
+ * `scope` decides whether the decision is remembered:
+ *   once     this action only (default)
+ *   session  this connector+action for the rest of this conversation
+ *   always   this connector+action until revoked
+ *
+ * Every outcome lands in the audit log — including an approval whose write then
+ * failed, which used to look identical to a success from the outside.
+ */
+export async function resolveApproval(userKey, approvalId, allow, { scope = "once", sessionId = null } = {}) {
   if (!isValidApprovalId(approvalId)) {
     throw httpError("invalid approval id", 400);
   }
+  if (!isValidScope(scope)) {
+    throw httpError("invalid scope", 400);
+  }
+
   const rows = await sql(
     `update charm_approvals
      set status = $3, resolved_at = now()
      where id = $2 and user_key = $1 and status = 'pending'
-     returning id, connector, action, payload, summary, status, resolved_at`,
+     returning id, connector, action, payload, summary, status, resolved_at,
+               session_id as "sessionId"`,
     [userKey, approvalId, allow ? "allowed" : "denied"]
   );
   if (rows.length === 0) {
@@ -538,10 +595,51 @@ export async function resolveApproval(userKey, approvalId, allow) {
     if (exists.length === 0) throw httpError("approval not found", 404);
     throw httpError("approval already resolved", 409);
   }
+
   const item = rows[0];
+  const effectiveSession = sessionId || item.sessionId || null;
+
+  await audit.record(userKey, allow ? "allowed" : "denied", {
+    connector: item.connector,
+    action: item.action,
+    summary: item.summary,
+    decision: allow ? "allowed" : "denied",
+    scope,
+    detail: { approvalId: item.id, sessionId: effectiveSession },
+  });
+
+  // Only a positive decision is worth remembering.
+  if (allow && scope !== "once") {
+    const created = await grant(userKey, {
+      connector: item.connector,
+      action: item.action,
+      scope,
+      sessionId: scope === "session" ? effectiveSession : null,
+    });
+    if (created.ok) {
+      await audit.record(userKey, "grant_created", {
+        connector: item.connector,
+        action: item.action,
+        scope,
+        decision: "allowed",
+        detail: { grantId: created.id, expiresAt: created.expiresAt || null },
+      });
+    }
+  }
+
   let applied = null;
-  if (allow) applied = await applyApproval(userKey, item);
-  return { approval: item, applied };
+  if (allow) {
+    applied = await applyApproval(userKey, item);
+    await audit.record(userKey, applied?.ok ? "applied" : "apply_failed", {
+      connector: item.connector,
+      action: item.action,
+      summary: item.summary,
+      scope,
+      detail: { approvalId: item.id, result: applied || null },
+    });
+  }
+
+  return { approval: item, applied, scope };
 }
 
 async function applyApproval(userKey, item) {

@@ -9,7 +9,9 @@ import {
   takeWrite,
 } from "../../lib/agent.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
-import { cancelReminder, claimDueReminders, completeReminder } from "../../lib/reminders.mjs";
+import { claimDueReminders, cancelReminder, completeReminder } from "../../lib/reminders.mjs";
+import * as audit from "../../lib/audit.mjs";
+import { listGrants, revoke } from "../../lib/grants.mjs";
 
 const INTERNAL_TOKEN = (process.env.CHARM_INTERNAL_TOKEN || "").trim();
 
@@ -76,15 +78,57 @@ export default async function handler(req, res) {
       if (action === "actions") {
         const userKey = requireUserKey(body.user_key);
         const actions = Array.isArray(body.actions) ? body.actions.slice(0, 5) : [];
-        const ids = await enqueueApprovals(userKey, actions);
+        const ids = await enqueueApprovals(userKey, actions, {
+          sessionId: body.session_id || null,
+        });
         sendJson(res, 200, { pending_approvals: ids });
         return;
       }
 
       if (action === "resolve_approval") {
         const userKey = requireUserKey(body.user_key);
-        const result = await resolveApproval(userKey, String(body.id || ""), Boolean(body.allow));
+        const result = await resolveApproval(userKey, String(body.id || ""), Boolean(body.allow), {
+          scope: body.scope || "once",
+          sessionId: body.session_id || null,
+        });
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (action === "audit") {
+        // Read the trail back: "what did it do, and who agreed to it".
+        const userKey = requireUserKey(body.user_key);
+        const entries = await audit.list(userKey, {
+          limit: body.limit,
+          event: body.event,
+          since: body.since,
+          until: body.until,
+        });
+        sendJson(res, 200, { entries });
+        return;
+      }
+
+      if (action === "grants") {
+        const userKey = requireUserKey(body.user_key);
+        sendJson(res, 200, { grants: await listGrants(userKey) });
+        return;
+      }
+
+      if (action === "revoke_grant") {
+        const userKey = requireUserKey(body.user_key);
+        const revoked = await revoke(userKey, String(body.id || ""));
+        if (!revoked) {
+          sendJson(res, 404, { detail: "grant not found" });
+          return;
+        }
+        await audit.record(userKey, "grant_revoked", {
+          connector: revoked.connector,
+          action: revoked.action,
+          scope: revoked.scope,
+          decision: "revoked",
+          detail: { grantId: revoked.id },
+        });
+        sendJson(res, 200, { ok: true, revoked });
         return;
       }
 

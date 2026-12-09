@@ -8,7 +8,10 @@ import {
   confirmationLine,
   followUpPrompt,
   isEcho,
+  matchApprovalIntent,
   matchCompletionIntent,
+  rememberedLine,
+  scopeForIntent,
   rememberSpoken,
 } from "./speech.mjs";
 import { runPreflight } from "./preflight.mjs";
@@ -680,15 +683,6 @@ async function handleCompletion(ws, session, transcript) {
   return true;
 }
 
-const AFFIRM = /^(确认一下|确认|同意|好的|好|可以|行|允许|批准|yes|ok)[。！!，,\s]*$/i;
-const DENY = /^(取消|不要|拒绝|算了|不用了|no|cancel)[。！!，,\s]*$/i;
-
-function matchApprovalIntent(text) {
-  const trimmed = text.trim();
-  if (AFFIRM.test(trimmed)) return "allow";
-  if (DENY.test(trimmed)) return "deny";
-  return null;
-}
 
 /** Returns true when the utterance was an approval decision that we handled. */
 async function handleConfirmation(ws, session, decision) {
@@ -701,14 +695,24 @@ async function handleConfirmation(ws, session, decision) {
     if (!first) return false;
 
     sendJson(ws, { session_id: session.id, type: "tts", state: "start" });
+    const scope = scopeForIntent(decision);
+    const allow = decision !== "deny";
     const result = await charmApi("resolve_approval", {
       method: "POST",
-      body: { user_key: session.userKey, id: first.id, allow: decision === "allow" },
+      body: {
+        user_key: session.userKey,
+        id: first.id,
+        allow,
+        scope,
+        // A remembered answer is bound to this conversation, not to the device.
+        session_id: scope === "session" ? session.id : undefined,
+      },
     });
-    const ok = decision === "allow" && result?.applied?.ok;
-    await speakChunks(ws, session, [
-      confirmationLine({ allowed: ok, applied: result?.applied }),
-    ]);
+    const ok = allow && result?.applied?.ok;
+    const line = confirmationLine({ allowed: ok, applied: result?.applied });
+    // Say plainly that the answer was remembered, so the user can object.
+    const remembered = ok ? rememberedLine(decision) : "";
+    await speakChunks(ws, session, remembered ? [line, remembered] : [line]);
     sendJson(ws, { session_id: session.id, type: "tts", state: "stop" });
     return true;
   } catch (e) {

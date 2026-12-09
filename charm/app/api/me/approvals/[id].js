@@ -26,7 +26,10 @@ export default async function handler(req, res) {
       sendJson(res, 429, { detail: "太快了，歇一下再试" });
       return;
     }
-    const result = await resolveApproval(userKey, approvalId, Boolean(body.allow));
+    const result = await resolveApproval(userKey, approvalId, Boolean(body.allow), {
+      scope: body.scope || "once",
+      sessionId: body.sessionId || null,
+    });
     sendJson(res, 200, result);
   } catch (e) {
     sendJson(res, e.status || 502, { detail: String(e.message || e) });

@@ -44,9 +44,41 @@ create table if not exists charm_approvals (
   summary text not null default '',
   status text not null default 'pending',
   created_at timestamptz not null default now(),
-  resolved_at timestamptz
+  resolved_at timestamptz,
+  session_id text
 );
 create index if not exists charm_approvals_user on charm_approvals (user_key, status, created_at desc);
+create table if not exists charm_approval_grants (
+  id text primary key,
+  user_key text not null,
+  connector text not null,
+  action text not null,
+  -- 'always' persists until revoked; 'session' expires with its window.
+  scope text not null,
+  session_id text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,
+  revoked_at timestamptz
+);
+create index if not exists charm_approval_grants_lookup
+  on charm_approval_grants (user_key, connector, action)
+  where revoked_at is null;
+create table if not exists charm_audit_log (
+  id bigserial primary key,
+  user_key text not null,
+  at timestamptz not null default now(),
+  -- proposed / allowed / denied / auto_allowed / applied / apply_failed /
+  -- grant_created / grant_revoked / reminder_announced
+  event text not null,
+  connector text,
+  action text,
+  summary text,
+  decision text,
+  scope text,
+  detail jsonb not null default '{}'::jsonb
+);
+create index if not exists charm_audit_log_user on charm_audit_log (user_key, at desc);
+create index if not exists charm_audit_log_event on charm_audit_log (user_key, event, at desc);
 create table if not exists charm_usage (
   user_key text primary key,
   window_start timestamptz not null default now(),
@@ -89,6 +121,7 @@ const MIGRATIONS = [
   "alter table charm_reminders add column if not exists due_at timestamptz",
   "alter table charm_reminders add column if not exists notified_at timestamptz",
   "alter table charm_reminders add column if not exists repeat_rule jsonb",
+  "alter table charm_approvals add column if not exists session_id text",
   `create index if not exists charm_reminders_due
      on charm_reminders (due_at) where due_at is not null and notified_at is null`,
 ];
