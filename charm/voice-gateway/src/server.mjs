@@ -235,14 +235,11 @@ async function speakChunks(ws, session, sentences) {
 }
 
 function contextPrompt(profile, memory) {
+  // Static instructions first, the per-turn memory block last, so prefix
+  // caching covers as much of the prompt as possible.
+  const memorySection = memory ? `\n## 长期记忆\n${memory}\n` : "";
   return `你是 Charm，用户的随身个人助手。现在是语音对话，请用很短的口语短句回答，一般不超过三句。
 不要使用 markdown、列表或表情符号。
-
-## 用户档案
-${profile}
-
-## 长期记忆
-${memory}
 
 ## 工具规则
 - 若用户要记笔记、提醒或长期记忆，在回复最后单独一行输出机器指令：
@@ -251,7 +248,10 @@ ${memory}
   [[ACTION:memory_append|一句话]]
 - memory_append 只写一条长期有用的事实（不超过 24 字）；寒暄和一次性请求不要写。
 - 这些写入要用户确认后才生效，不要说你已经写好了。
-`;
+
+## 用户档案
+${String(profile || "").replace(/\s*$/, "")}
+${memorySection}`;
 }
 
 const wss = new WebSocketServer({ port: PORT, path: "/xiaozhi/v1/" });

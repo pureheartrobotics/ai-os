@@ -144,14 +144,11 @@ export async function putMemory(userKey, memory) {
 }
 
 export function systemPrompt(profile, memoryBlock) {
+  // Order matters for prefix caching: everything static first, and the block
+  // that changes per turn last, so a cache hit covers as much as possible.
+  const memorySection = memoryBlock ? `\n## 长期记忆\n${memoryBlock}\n` : "";
   return `你是 Charm，用户的随身个人助手。模型后端是 DeepSeek。
 用简洁、口语化的中文回复，适合语音播报（短句，少用 markdown）。
-
-## 用户档案
-${profile}
-
-## 长期记忆
-${memoryBlock}
 
 ## 工具规则
 - 若用户要记笔记、提醒或长期记忆，在回复末尾单独一行输出机器指令：
@@ -160,7 +157,10 @@ ${memoryBlock}
   [[ACTION:memory_append|一句话]]
 - memory_append 只写一条长期有用的事实（不超过 24 字），不要把整句话抄进去；寒暄、一次性请求不要写。
 - 不要假装已经完成尚未确认的写入。
-`;
+
+## 用户档案
+${profile.replace(/\s*$/, "")}
+${memorySection}`;
 }
 
 const ACTION_RE =
