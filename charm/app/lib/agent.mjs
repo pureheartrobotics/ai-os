@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import path from "node:path";
-import os from "node:os";
+import { sql } from "./db.mjs";
 
 const API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 const MODEL = process.env.CHARM_MODEL || "deepseek-flash";
@@ -14,11 +11,11 @@ const BASE = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").repla
 
 export const MAX_TEXT_CHARS = 2000;
 export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
-const RATE_WINDOW_MS = 60_000;
+const RATE_WINDOW_SECONDS = 60;
 const RATE_MAX_TURNS = 20;
 const RATE_MAX_WRITES = 40;
 const MAX_PENDING_APPROVALS = 30;
-const APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const APPROVAL_TTL_HOURS = 7 * 24;
 
 const DEFAULT_PROFILE = `# Profile
 
@@ -32,12 +29,16 @@ const DEFAULT_MEMORY = `# Memory
 （Agent 会把你交代过的长期事项记在这里。）
 `;
 
-const DATA_ROOT =
-  process.env.CHARM_DATA_DIR ||
-  path.join(os.tmpdir(), "charm-data");
+const CHAT_TIMEOUT_MS = 18_000;
+const ASR_TIMEOUT_MS = 20_000;
+const TTS_TIMEOUT_MS = 12_000;
 
-/** @type {Map<string, { windowStart: number, turns: number, writes: number }>} */
-const rateBuckets = new Map();
+const SEARCH_HINTS =
+  /(搜索|搜一下|查一下|查查|最新|新闻|天气|汇率|股价|官网|链接|网址|是谁|多少钱|search|latest|news|weather)/i;
+
+function wantsWebTools(text) {
+  return SEARCH_HINTS.test(text);
+}
 
 export function healthPayload() {
   return {
@@ -45,6 +46,8 @@ export function healthPayload() {
     model: MODEL,
     has_api_key: Boolean(API_KEY),
     sample_mode: !API_KEY,
+    storage: "database",
+    search_tools: true,
   };
 }
 
@@ -57,48 +60,79 @@ export function workspaceKey(identity) {
   return `${stage}_${digest}`;
 }
 
-export function takeRate(sub, kind) {
-  const now = Date.now();
-  let bucket = rateBuckets.get(sub);
-  if (!bucket || now - bucket.windowStart > RATE_WINDOW_MS) {
-    bucket = { windowStart: now, turns: 0, writes: 0 };
-    rateBuckets.set(sub, bucket);
-  }
-  if (kind === "turn") {
-    if (bucket.turns >= RATE_MAX_TURNS) return false;
-    bucket.turns += 1;
-    return true;
-  }
-  if (bucket.writes >= RATE_MAX_WRITES) return false;
-  bucket.writes += 1;
-  return true;
+/** Atomically count one turn inside a per-user rolling minute window. */
+export async function takeTurn(userKey) {
+  const rows = await sql(
+    `insert into charm_usage (user_key, window_start, turns, writes)
+     values ($1, now(), 1, 0)
+     on conflict (user_key) do update set
+       window_start = case
+         when charm_usage.window_start < now() - ($3 || ' seconds')::interval then now()
+         else charm_usage.window_start end,
+       turns = case
+         when charm_usage.window_start < now() - ($3 || ' seconds')::interval then 1
+         else charm_usage.turns + 1 end,
+       writes = case
+         when charm_usage.window_start < now() - ($3 || ' seconds')::interval then 0
+         else charm_usage.writes end
+     where charm_usage.window_start < now() - ($3 || ' seconds')::interval
+        or charm_usage.turns < $2
+     returning turns`,
+    [userKey, RATE_MAX_TURNS, String(RATE_WINDOW_SECONDS)]
+  );
+  return rows.length > 0;
 }
 
-export async function ensureUser(workspaceId) {
-  const root = path.join(DATA_ROOT, "users", workspaceId);
-  const notes = path.join(root, "notes");
-  await mkdir(notes, { recursive: true });
-  const profile = path.join(root, "profile.md");
-  const memory = path.join(root, "memory.md");
-  const approvals = path.join(root, "approvals.json");
-  const reminders = path.join(root, "reminders.json");
-  if (!existsSync(profile)) await writeFile(profile, DEFAULT_PROFILE, "utf8");
-  if (!existsSync(memory)) await writeFile(memory, DEFAULT_MEMORY, "utf8");
-  if (!existsSync(approvals)) await writeFile(approvals, "[]", "utf8");
-  if (!existsSync(reminders)) await writeFile(reminders, "[]", "utf8");
-  return { root, notes, profile, memory, approvals, reminders };
+export async function takeWrite(userKey) {
+  const rows = await sql(
+    `insert into charm_usage (user_key, window_start, turns, writes)
+     values ($1, now(), 0, 1)
+     on conflict (user_key) do update set
+       window_start = case
+         when charm_usage.window_start < now() - ($3 || ' seconds')::interval then now()
+         else charm_usage.window_start end,
+       writes = case
+         when charm_usage.window_start < now() - ($3 || ' seconds')::interval then 1
+         else charm_usage.writes + 1 end,
+       turns = case
+         when charm_usage.window_start < now() - ($3 || ' seconds')::interval then 0
+         else charm_usage.turns end
+     where charm_usage.window_start < now() - ($3 || ' seconds')::interval
+        or charm_usage.writes < $2
+     returning writes`,
+    [userKey, RATE_MAX_WRITES, String(RATE_WINDOW_SECONDS)]
+  );
+  return rows.length > 0;
 }
 
-async function readJson(file, fallback) {
-  try {
-    return JSON.parse(await readFile(file, "utf8"));
-  } catch {
-    return fallback;
-  }
+export async function getUserState(userKey) {
+  const rows = await sql(
+    "select profile, memory from charm_profile where user_key = $1",
+    [userKey]
+  );
+  if (rows.length > 0) return rows[0];
+  const inserted = await sql(
+    `insert into charm_profile (user_key, profile, memory)
+     values ($1, $2, $3)
+     on conflict (user_key) do nothing
+     returning profile, memory`,
+    [userKey, DEFAULT_PROFILE, DEFAULT_MEMORY]
+  );
+  if (inserted.length > 0) return inserted[0];
+  const again = await sql(
+    "select profile, memory from charm_profile where user_key = $1",
+    [userKey]
+  );
+  return again[0] || { profile: DEFAULT_PROFILE, memory: DEFAULT_MEMORY };
 }
 
-async function writeJson(file, value) {
-  await writeFile(file, JSON.stringify(value, null, 2), "utf8");
+export async function putMemory(userKey, memory) {
+  await sql(
+    `insert into charm_profile (user_key, profile, memory)
+     values ($1, $2, $3)
+     on conflict (user_key) do update set memory = $3, updated_at = now()`,
+    [userKey, DEFAULT_PROFILE, memory]
+  );
 }
 
 function systemPrompt(profile, memory) {
@@ -157,53 +191,38 @@ function parseActions(text) {
   return out;
 }
 
-async function enqueueApprovals(user, actions) {
-  const all = await readJson(user.approvals, []);
-  const now = Date.now();
-  const kept = all.filter((i) => {
-    const ts = Date.parse(i.resolved_at || i.created_at || "") || now;
-    return now - ts < APPROVAL_TTL_MS;
-  });
-  const pendingCount = kept.filter((i) => i.status === "pending").length;
-  const room = Math.max(0, MAX_PENDING_APPROVALS - pendingCount);
+async function enqueueApprovals(userKey, actions) {
+  await sql(
+    `delete from charm_approvals
+     where user_key = $1
+       and resolved_at is not null
+       and resolved_at < now() - ($2 || ' hours')::interval`,
+    [userKey, String(APPROVAL_TTL_HOURS)]
+  );
+  const counted = await sql(
+    "select count(*)::int as n from charm_approvals where user_key = $1 and status = 'pending'",
+    [userKey]
+  );
+  const room = Math.max(0, MAX_PENDING_APPROVALS - Number(counted[0]?.n || 0));
   const ids = [];
   for (const a of actions.slice(0, room)) {
     const id = `appr_${crypto.randomUUID().slice(0, 12)}`;
-    kept.push({
-      id,
-      connector:
-        a.name === "notes_write"
-          ? "notes"
-          : a.name === "reminders_add"
-            ? "reminders"
-            : "memory",
-      action:
-        a.name === "notes_write"
-          ? "write"
-          : a.name === "reminders_add"
-            ? "add"
-            : "append",
-      payload: a.payload,
-      summary: a.summary,
-      status: "pending",
-      created_at: new Date().toISOString(),
-      resolved_at: null,
-    });
+    const connector =
+      a.name === "notes_write"
+        ? "notes"
+        : a.name === "reminders_add"
+          ? "reminders"
+          : "memory";
+    const action =
+      a.name === "notes_write" ? "write" : a.name === "reminders_add" ? "add" : "append";
+    await sql(
+      `insert into charm_approvals (id, user_key, connector, action, payload, summary, status)
+       values ($1, $2, $3, $4, $5::jsonb, $6, 'pending')`,
+      [id, userKey, connector, action, JSON.stringify(a.payload), a.summary]
+    );
     ids.push(id);
   }
-  await writeJson(user.approvals, kept);
   return ids;
-}
-
-const CHAT_TIMEOUT_MS = 18_000;
-const ASR_TIMEOUT_MS = 20_000;
-const TTS_TIMEOUT_MS = 12_000;
-
-const SEARCH_HINTS =
-  /(搜索|搜一下|查一下|查查|最新|新闻|天气|汇率|股价|官网|链接|网址|是谁|多少钱|search|latest|news|weather)/i;
-
-function wantsWebTools(text) {
-  return SEARCH_HINTS.test(text);
 }
 
 async function deepseekChat(messages, { tools = true, timeoutMs = CHAT_TIMEOUT_MS } = {}) {
@@ -276,31 +295,30 @@ async function deepseekTts(text) {
 }
 
 function mockReply(userText) {
-  return `（样例模式：还没绑定 DeepSeek Key。）我听到了：「${userText}」。绑定 Key 并发布后，我会真的帮你记事和提醒。`;
+  return `（样例模式：还没绑定 DeepSeek Key。）我听到了：「${userText}」。绑定 Key 后我会真的帮你记事和提醒。`;
 }
 
-export async function runTurn(user, userText) {
-  const profile = await readFile(user.profile, "utf8");
-  const memory = await readFile(user.memory, "utf8");
+export async function runTurn(userKey, userText) {
+  const state = await getUserState(userKey);
   let raw;
   if (!API_KEY) {
     raw = mockReply(userText);
   } else {
     const messages = [
-      { role: "system", content: systemPrompt(profile, memory) },
+      { role: "system", content: systemPrompt(state.profile, state.memory) },
       { role: "user", content: userText },
     ];
     const useTools = wantsWebTools(userText);
     try {
       raw = await deepseekChat(messages, { tools: useTools });
     } catch (e) {
-      // One retry without search tools: they are the usual source of slow turns.
+      // Search is the usual source of slow turns; retry the plain path once.
       raw = await deepseekChat(messages, { tools: false });
     }
   }
   const actions = parseActions(raw);
   const reply = stripActions(raw) || "好的。";
-  const pending = actions.length ? await enqueueApprovals(user, actions) : [];
+  const pending = actions.length ? await enqueueApprovals(userKey, actions) : [];
   return {
     reply,
     pending_approvals: pending,
@@ -310,82 +328,88 @@ export async function runTurn(user, userText) {
   };
 }
 
-export async function getMemory(user) {
-  return {
-    profile: await readFile(user.profile, "utf8"),
-    memory: await readFile(user.memory, "utf8"),
-  };
+export async function getMemory(userKey) {
+  const state = await getUserState(userKey);
+  return { profile: state.profile, memory: state.memory };
 }
 
-export async function putMemory(user, memory) {
-  await writeFile(user.memory, memory, "utf8");
+export async function listPendingApprovals(userKey) {
+  const rows = await sql(
+    `select id, connector, action, payload, summary, status, created_at
+     from charm_approvals
+     where user_key = $1 and status = 'pending'
+     order by created_at asc
+     limit 50`,
+    [userKey]
+  );
+  return rows;
 }
 
-export async function listPendingApprovals(user) {
-  const items = await readJson(user.approvals, []);
-  return items.filter((i) => i.status === "pending");
+function httpError(message, status) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
 }
 
-async function applyApproval(user, item) {
+export async function resolveApproval(userKey, approvalId, allow) {
+  if (!/^appr_[a-f0-9]{12}$/.test(approvalId)) {
+    throw httpError("invalid approval id", 400);
+  }
+  const rows = await sql(
+    `update charm_approvals
+     set status = $3, resolved_at = now()
+     where id = $2 and user_key = $1 and status = 'pending'
+     returning id, connector, action, payload, summary, status, resolved_at`,
+    [userKey, approvalId, allow ? "allowed" : "denied"]
+  );
+  if (rows.length === 0) {
+    const exists = await sql(
+      "select status from charm_approvals where id = $2 and user_key = $1",
+      [userKey, approvalId]
+    );
+    if (exists.length === 0) throw httpError("approval not found", 404);
+    throw httpError("approval already resolved", 409);
+  }
+  const item = rows[0];
+  let applied = null;
+  if (allow) applied = await applyApproval(userKey, item);
+  return { approval: item, applied };
+}
+
+async function applyApproval(userKey, item) {
+  const payload = item.payload || {};
   if (item.connector === "notes" && item.action === "write") {
-    const title = String(item.payload?.title || "untitled").slice(0, 80);
-    const body = String(item.payload?.body || "").slice(0, 4000);
-    const stem = title.replace(/[^\w\u4e00-\u9fff-]+/g, "-").slice(0, 40) || "note";
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    await writeFile(
-      path.join(user.notes, `${stamp}-${stem}.md`),
-      `# ${title}\n\n${body}\n`,
-      "utf8"
+    const title = String(payload.title || "untitled").slice(0, 80);
+    const body = String(payload.body || "").slice(0, 4000);
+    await sql(
+      "insert into charm_notes (user_key, title, body) values ($1, $2, $3)",
+      [userKey, title, body]
     );
     return { ok: true };
   }
   if (item.connector === "reminders" && item.action === "add") {
-    const items = await readJson(user.reminders, []);
-    items.push({
-      id: `rem_${crypto.randomUUID().slice(0, 10)}`,
-      text: String(item.payload?.text || "").slice(0, 500),
-      when: String(item.payload?.when || "").slice(0, 120),
-      created_at: new Date().toISOString(),
-      done: false,
-    });
-    await writeJson(user.reminders, items);
+    await sql(
+      `insert into charm_reminders (id, user_key, text, when_text)
+       values ($1, $2, $3, $4)`,
+      [
+        `rem_${crypto.randomUUID().slice(0, 10)}`,
+        userKey,
+        String(payload.text || "").slice(0, 500),
+        String(payload.when || "").slice(0, 120),
+      ]
+    );
     return { ok: true };
   }
   if (item.connector === "memory" && item.action === "append") {
-    const line = String(item.payload?.line || "").trim().slice(0, 500);
+    const line = String(payload.line || "").trim().slice(0, 500);
     if (line) {
-      const cur = (await readFile(user.memory, "utf8")).replace(/\s*$/, "");
-      await writeFile(user.memory, `${cur}\n- ${line}\n`, "utf8");
+      const state = await getUserState(userKey);
+      const cur = state.memory.replace(/\s*$/, "");
+      await putMemory(userKey, `${cur}\n- ${line}\n`);
     }
     return { ok: true };
   }
   return { ok: false, error: "unknown" };
-}
-
-export async function resolveApproval(user, approvalId, allow) {
-  if (!/^appr_[a-f0-9]{12}$/.test(approvalId)) {
-    const err = new Error("invalid approval id");
-    err.status = 400;
-    throw err;
-  }
-  const items = await readJson(user.approvals, []);
-  const item = items.find((i) => i.id === approvalId);
-  if (!item) {
-    const err = new Error("approval not found");
-    err.status = 404;
-    throw err;
-  }
-  if (item.status !== "pending") {
-    const err = new Error("approval already resolved");
-    err.status = 409;
-    throw err;
-  }
-  item.status = allow ? "allowed" : "denied";
-  item.resolved_at = new Date().toISOString();
-  await writeJson(user.approvals, items);
-  let applied = null;
-  if (allow) applied = await applyApproval(user, item);
-  return { approval: item, applied };
 }
 
 export async function asrBytes(bytes, filename) {

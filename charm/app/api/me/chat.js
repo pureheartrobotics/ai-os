@@ -1,10 +1,4 @@
-import {
-  MAX_TEXT_CHARS,
-  ensureUser,
-  runTurn,
-  takeRate,
-  workspaceKey,
-} from "../../lib/agent.mjs";
+import { MAX_TEXT_CHARS, runTurn, takeTurn, workspaceKey } from "../../lib/agent.mjs";
 import { requirePerson } from "../../lib/auth.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
 
@@ -18,10 +12,7 @@ export default async function handler(req, res) {
     sendJson(res, auth.status, auth.body);
     return;
   }
-  if (!takeRate(auth.identity.sub, "turn")) {
-    sendJson(res, 429, { detail: "太快了，歇一下再试" });
-    return;
-  }
+  const userKey = workspaceKey(auth.identity);
   try {
     const body = await readJsonBody(req);
     const text = String(body.text || "").trim();
@@ -33,9 +24,11 @@ export default async function handler(req, res) {
       sendJson(res, 413, { detail: "太长了，精简一下" });
       return;
     }
-    const user = await ensureUser(workspaceKey(auth.identity));
-    const result = await runTurn(user, text);
-    sendJson(res, 200, result);
+    if (!(await takeTurn(userKey))) {
+      sendJson(res, 429, { detail: "太快了，歇一下再试" });
+      return;
+    }
+    sendJson(res, 200, await runTurn(userKey, text));
   } catch (e) {
     const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
     sendJson(

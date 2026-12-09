@@ -6,7 +6,6 @@ import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
 import health from "./api/health.js";
 import me from "./api/me/index.js";
 import chat from "./api/me/chat.js";

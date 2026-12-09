@@ -10,13 +10,14 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 每用户工作区 | `data/users/<user_id>/` 隔离记忆与会话（Secure VM 的本地简化） |
-| DeepSeek 对话 | `deepseek-flash` + 可选联网搜索 / 读链接 |
-| 语音 | DeepSeek ASR 进、TTS 出 |
-| 记忆 | `profile.md` / `memory.md`，每轮注入 system |
+| 每用户工作区 | 按 Cursor 登录身份隔离（`/v1/me/*`），数据存 Postgres（未配置时本地 PGlite） |
+| DeepSeek 对话 | `deepseek-flash`；检索类问题才启用联网搜索 / 读链接 |
+| 语音 | DeepSeek ASR 进、TTS 出；回答先显示再朗读 |
+| 记忆 | 档案 / 长期记忆存库，每轮注入 system |
 | 连接器 | 笔记、提醒；敏感写操作走审批（Sentinel 简化版） |
 | 设备 API | HTTP，供日后口袋硬件对接 |
-| 手机 Web 壳 | `charm/web`：按住说话 / 打字 / 审批（同域由 API 托管） |
+| 手机 Web 壳 | `charm/app/public`：按住说话 / 打字 / 审批 |
+| 防滥用 | 每用户每分钟轮次与写操作上限（存库，跨实例一致）、请求体积上限、调用超时 |
 
 未做（有意留给下一阶段）：真实每用户云 VM、5G、指纹、真机 OLED 角色 UI、邮箱/日历真连接器。
 
@@ -47,6 +48,7 @@ uvicorn charm_agent.main:app --reload --port 8787
 
 - [产品简报](docs/product-brief.md)
 - [架构](docs/architecture.md)
+- [与 Muse Charm 的能力对照](docs/vs-muse-charm.md)
 - [硬件规格（对齐 Charm，独立于桌面按钮）](docs/hardware.md)
 
 ## 环境变量

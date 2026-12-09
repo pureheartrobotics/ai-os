@@ -1,9 +1,4 @@
-import {
-  ensureUser,
-  resolveApproval,
-  takeRate,
-  workspaceKey,
-} from "../../../lib/agent.mjs";
+import { resolveApproval, takeWrite, workspaceKey } from "../../../lib/agent.mjs";
 import { requirePerson } from "../../../lib/auth.mjs";
 import { readJsonBody, sendJson } from "../../../lib/vercel.mjs";
 
@@ -17,10 +12,7 @@ export default async function handler(req, res) {
     sendJson(res, auth.status, auth.body);
     return;
   }
-  if (!takeRate(auth.identity.sub, "write")) {
-    sendJson(res, 429, { detail: "rate_limited" });
-    return;
-  }
+  const userKey = workspaceKey(auth.identity);
   try {
     const approvalId =
       req.query?.id ||
@@ -30,8 +22,11 @@ export default async function handler(req, res) {
         .filter(Boolean)
         .pop();
     const body = await readJsonBody(req);
-    const user = await ensureUser(workspaceKey(auth.identity));
-    const result = await resolveApproval(user, approvalId, Boolean(body.allow));
+    if (!(await takeWrite(userKey))) {
+      sendJson(res, 429, { detail: "太快了，歇一下再试" });
+      return;
+    }
+    const result = await resolveApproval(userKey, approvalId, Boolean(body.allow));
     sendJson(res, 200, result);
   } catch (e) {
     sendJson(res, e.status || 502, { detail: String(e.message || e) });

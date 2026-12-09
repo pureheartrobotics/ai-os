@@ -1,8 +1,4 @@
-import {
-  ensureUser,
-  listPendingApprovals,
-  workspaceKey,
-} from "../../../lib/agent.mjs";
+import { listPendingApprovals, workspaceKey } from "../../../lib/agent.mjs";
 import { requirePerson } from "../../../lib/auth.mjs";
 import { sendJson } from "../../../lib/vercel.mjs";
 
@@ -17,8 +13,8 @@ export default async function handler(req, res) {
     return;
   }
   try {
-    const user = await ensureUser(workspaceKey(auth.identity));
-    sendJson(res, 200, { pending: await listPendingApprovals(user) });
+    const pending = await listPendingApprovals(workspaceKey(auth.identity));
+    sendJson(res, 200, { pending });
   } catch (e) {
     sendJson(res, e.status || 502, { detail: String(e.message || e) });
   }

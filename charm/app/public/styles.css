@@ -10,8 +10,9 @@
   --danger: #c45b4a;
   --ok: #3d9a74;
   --radius-ctl: 999px;
-  --font-brand: "Fraunces", "Noto Serif SC", serif;
-  --font-ui: "Sora", "Noto Sans SC", sans-serif;
+  --font-brand: "Iowan Old Style", "Palatino Linotype", "Songti SC", Georgia, serif;
+  --font-ui: ui-sans-serif, system-ui, -apple-system, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   color-scheme: dark;
 }
 
