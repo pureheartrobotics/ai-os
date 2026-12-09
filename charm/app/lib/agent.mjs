@@ -1,20 +1,9 @@
 import { createHash } from "node:crypto";
-import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { serve } from "@hono/node-server";
-import { Hono } from "hono";
-import { serveStatic } from "@hono/node-server/serve-static";
-import { getIdentity } from "./cursor/identity.js";
+import os from "node:os";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC = path.join(__dirname, "public");
-const DATA = process.env.CHARM_DATA_DIR
-  ? path.resolve(process.env.CHARM_DATA_DIR)
-  : path.join(__dirname, "data");
-const PORT = Number(process.env.PORT || 8787);
 const API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 const MODEL = process.env.CHARM_MODEL || "deepseek-flash";
 const VOICE = process.env.CHARM_VOICE_ID || "stella";
@@ -23,10 +12,10 @@ const BASE = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").repla
   ""
 );
 
-const MAX_TEXT_CHARS = 2000;
-const MAX_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MiB
+export const MAX_TEXT_CHARS = 2000;
+export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_TURNS = 20; // chat + voice per viewer per minute
+const RATE_MAX_TURNS = 20;
 const RATE_MAX_WRITES = 40;
 
 const DEFAULT_PROFILE = `# Profile
@@ -41,16 +30,32 @@ const DEFAULT_MEMORY = `# Memory
 （Agent 会把你交代过的长期事项记在这里。）
 `;
 
+const DATA_ROOT =
+  process.env.CHARM_DATA_DIR ||
+  path.join(os.tmpdir(), "charm-data");
+
 /** @type {Map<string, { windowStart: number, turns: number, writes: number }>} */
 const rateBuckets = new Map();
 
-function workspaceKey(identity) {
+export function healthPayload() {
+  return {
+    ok: true,
+    model: MODEL,
+    has_api_key: Boolean(API_KEY),
+    sample_mode: !API_KEY,
+  };
+}
+
+export function workspaceKey(identity) {
   const stage = identity.stage === "preview" ? "preview" : "prod";
-  const digest = createHash("sha256").update(String(identity.sub)).digest("hex").slice(0, 32);
+  const digest = createHash("sha256")
+    .update(String(identity.sub))
+    .digest("hex")
+    .slice(0, 32);
   return `${stage}_${digest}`;
 }
 
-function takeRate(sub, kind) {
+export function takeRate(sub, kind) {
   const now = Date.now();
   let bucket = rateBuckets.get(sub);
   if (!bucket || now - bucket.windowStart > RATE_WINDOW_MS) {
@@ -67,28 +72,8 @@ function takeRate(sub, kind) {
   return true;
 }
 
-async function requireViewer(c) {
-  const identity = await getIdentity(c.req.raw);
-  if (!identity.verified) {
-    return c.json(
-      { detail: "unauthorized", reason: identity.reason || "missing_header" },
-      401,
-      { "Cache-Control": "private, no-store" }
-    );
-  }
-  if (identity.kind === "key") {
-    // This app is for signed-in people only.
-    return c.json(
-      { detail: "unauthorized", reason: "person_required" },
-      401,
-      { "Cache-Control": "private, no-store" }
-    );
-  }
-  return identity;
-}
-
-async function ensureUser(workspaceId) {
-  const root = path.join(DATA, "users", workspaceId);
+export async function ensureUser(workspaceId) {
+  const root = path.join(DATA_ROOT, "users", workspaceId);
   const notes = path.join(root, "notes");
   await mkdir(notes, { recursive: true });
   const profile = path.join(root, "profile.md");
@@ -268,7 +253,7 @@ function mockReply(userText) {
   return `（样例模式：还没绑定 DeepSeek Key。）我听到了：「${userText}」。绑定 Key 并发布后，我会真的帮你记事和提醒。`;
 }
 
-async function runTurn(user, userText, { speak = false } = {}) {
+export async function runTurn(user, userText, { speak = false } = {}) {
   const profile = await readFile(user.profile, "utf8");
   const memory = await readFile(user.memory, "utf8");
   let raw;
@@ -298,6 +283,22 @@ async function runTurn(user, userText, { speak = false } = {}) {
     }
   }
   return out;
+}
+
+export async function getMemory(user) {
+  return {
+    profile: await readFile(user.profile, "utf8"),
+    memory: await readFile(user.memory, "utf8"),
+  };
+}
+
+export async function putMemory(user, memory) {
+  await writeFile(user.memory, memory, "utf8");
+}
+
+export async function listPendingApprovals(user) {
+  const items = await readJson(user.approvals, []);
+  return items.filter((i) => i.status === "pending");
 }
 
 async function applyApproval(user, item) {
@@ -336,187 +337,33 @@ async function applyApproval(user, item) {
   return { ok: false, error: "unknown" };
 }
 
-const app = new Hono();
-
-app.get("/health", (c) =>
-  c.json({
-    ok: true,
-    model: MODEL,
-    has_api_key: Boolean(API_KEY),
-    sample_mode: !API_KEY,
-  })
-);
-
-app.get("/v1/me", async (c) => {
-  const identity = await requireViewer(c);
-  if (identity instanceof Response) return identity;
-  return c.json(
-    {
-      name: identity.name || "",
-      email: identity.email || "",
-      simulated: Boolean(identity.simulated),
-    },
-    200,
-    { "Cache-Control": "private, no-store" }
-  );
-});
-
-app.post("/v1/me/chat", async (c) => {
-  const identity = await requireViewer(c);
-  if (identity instanceof Response) return identity;
-  if (!takeRate(identity.sub, "turn")) {
-    return c.json({ detail: "rate_limited" }, 429, {
-      "Cache-Control": "private, no-store",
-    });
-  }
-  try {
-    const body = await c.req.json();
-    const text = String(body.text || "").trim();
-    if (!text) return c.json({ detail: "text required" }, 400);
-    if (text.length > MAX_TEXT_CHARS) {
-      return c.json({ detail: "text too long" }, 413);
-    }
-    const user = await ensureUser(workspaceKey(identity));
-    const result = await runTurn(user, text, { speak: Boolean(body.speak) });
-    return c.json(result, 200, { "Cache-Control": "private, no-store" });
-  } catch (e) {
-    return c.json({ detail: String(e.message || e) }, 502, {
-      "Cache-Control": "private, no-store",
-    });
-  }
-});
-
-app.post("/v1/me/voice", async (c) => {
-  const identity = await requireViewer(c);
-  if (identity instanceof Response) return identity;
-  if (!takeRate(identity.sub, "turn")) {
-    return c.json({ detail: "rate_limited" }, 429, {
-      "Cache-Control": "private, no-store",
-    });
-  }
-  try {
-    const speak = c.req.query("speak") !== "false";
-    const form = await c.req.parseBody();
-    const file = form.file;
-    if (!file || typeof file === "string") {
-      return c.json({ detail: "file required" }, 400);
-    }
-    const bytes = Buffer.from(await file.arrayBuffer());
-    if (bytes.byteLength > MAX_AUDIO_BYTES) {
-      return c.json({ detail: "audio too large" }, 413);
-    }
-    let transcript;
-    if (!API_KEY) {
-      transcript = "（样例）帮我周五订四人桌";
-    } else {
-      transcript = await deepseekAsr(bytes, file.name || "speech.wav");
-    }
-    if (!transcript) return c.json({ detail: "empty transcript" }, 400);
-    if (transcript.length > MAX_TEXT_CHARS) {
-      transcript = transcript.slice(0, MAX_TEXT_CHARS);
-    }
-    const user = await ensureUser(workspaceKey(identity));
-    const result = await runTurn(user, transcript, { speak });
-    return c.json(
-      { ...result, transcript },
-      200,
-      { "Cache-Control": "private, no-store" }
-    );
-  } catch (e) {
-    return c.json({ detail: String(e.message || e) }, 502, {
-      "Cache-Control": "private, no-store",
-    });
-  }
-});
-
-app.get("/v1/me/memory", async (c) => {
-  const identity = await requireViewer(c);
-  if (identity instanceof Response) return identity;
-  const user = await ensureUser(workspaceKey(identity));
-  return c.json(
-    {
-      profile: await readFile(user.profile, "utf8"),
-      memory: await readFile(user.memory, "utf8"),
-    },
-    200,
-    { "Cache-Control": "private, no-store" }
-  );
-});
-
-app.put("/v1/me/memory", async (c) => {
-  const identity = await requireViewer(c);
-  if (identity instanceof Response) return identity;
-  if (!takeRate(identity.sub, "write")) {
-    return c.json({ detail: "rate_limited" }, 429, {
-      "Cache-Control": "private, no-store",
-    });
-  }
-  const body = await c.req.json();
-  const memory = String(body.memory ?? "");
-  if (memory.length > 20_000) {
-    return c.json({ detail: "memory too large" }, 413);
-  }
-  const user = await ensureUser(workspaceKey(identity));
-  await writeFile(user.memory, memory, "utf8");
-  return c.json({ status: "ok" }, 200, { "Cache-Control": "private, no-store" });
-});
-
-app.get("/v1/me/approvals", async (c) => {
-  const identity = await requireViewer(c);
-  if (identity instanceof Response) return identity;
-  const user = await ensureUser(workspaceKey(identity));
-  const items = await readJson(user.approvals, []);
-  return c.json(
-    { pending: items.filter((i) => i.status === "pending") },
-    200,
-    { "Cache-Control": "private, no-store" }
-  );
-});
-
-app.post("/v1/me/approvals/:approvalId", async (c) => {
-  const identity = await requireViewer(c);
-  if (identity instanceof Response) return identity;
-  if (!takeRate(identity.sub, "write")) {
-    return c.json({ detail: "rate_limited" }, 429, {
-      "Cache-Control": "private, no-store",
-    });
-  }
-  const approvalId = c.req.param("approvalId");
+export async function resolveApproval(user, approvalId, allow) {
   if (!/^appr_[a-f0-9]{12}$/.test(approvalId)) {
-    return c.json({ detail: "invalid approval id" }, 400);
+    const err = new Error("invalid approval id");
+    err.status = 400;
+    throw err;
   }
-  const body = await c.req.json();
-  const user = await ensureUser(workspaceKey(identity));
   const items = await readJson(user.approvals, []);
   const item = items.find((i) => i.id === approvalId);
-  if (!item) return c.json({ detail: "approval not found" }, 404);
-  if (item.status !== "pending") {
-    return c.json({ detail: "approval already resolved" }, 409);
+  if (!item) {
+    const err = new Error("approval not found");
+    err.status = 404;
+    throw err;
   }
-  item.status = body.allow ? "allowed" : "denied";
+  if (item.status !== "pending") {
+    const err = new Error("approval already resolved");
+    err.status = 409;
+    throw err;
+  }
+  item.status = allow ? "allowed" : "denied";
   item.resolved_at = new Date().toISOString();
   await writeJson(user.approvals, items);
   let applied = null;
-  if (body.allow) applied = await applyApproval(user, item);
-  return c.json(
-    { approval: item, applied },
-    200,
-    { "Cache-Control": "private, no-store" }
-  );
-});
+  if (allow) applied = await applyApproval(user, item);
+  return { approval: item, applied };
+}
 
-app.use("/*", serveStatic({ root: PUBLIC }));
-
-await mkdir(DATA, { recursive: true });
-
-serve(
-  {
-    fetch: app.fetch,
-    port: PORT,
-    hostname: "127.0.0.1",
-    createServer,
-  },
-  (info) => {
-    console.log(`Charm app http://127.0.0.1:${info.port}`);
-  }
-);
+export async function asrBytes(bytes, filename) {
+  if (!API_KEY) return "（样例）帮我周五订四人桌";
+  return deepseekAsr(bytes, filename);
+}

@@ -31,9 +31,10 @@
 ## 开发者本机（可选）
 
 ```bash
-# 推荐：与发布相同的 Node 应用
-cd charm/app && npm install && npm start
+# 推荐：与发布目录相同的本地预览
+cd charm/app && npm start
 # 打开 http://127.0.0.1:8787/
+# 托管形态：public/ 静态页 + api/ 无服务器函数（见 vercel.json）
 
 # 或：Python API + charm/web 静态页
 cd charm/server && source .venv/bin/activate

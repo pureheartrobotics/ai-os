@@ -3,14 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.mjs",
-    "dev": "node --watch server.mjs"
+    "start": "node local-preview.mjs",
+    "dev": "node --watch local-preview.mjs"
   },
   "engines": {
     "node": ">=20"
-  },
-  "dependencies": {
-    "@hono/node-server": "^1.14.4",
-    "hono": "^4.7.10"
   }
 }
