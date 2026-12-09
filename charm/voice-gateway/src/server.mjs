@@ -1,5 +1,6 @@
 import { WebSocketServer } from "ws";
 import { EnergyVad } from "./vad.mjs";
+import { createEchoCanceller } from "./aec.mjs";
 import { AudioPacer, isEcho, rememberSpoken } from "./speech.mjs";
 import {
   ActionFilter,
@@ -22,6 +23,8 @@ const INTERNAL_TOKEN = (process.env.CHARM_INTERNAL_TOKEN || "").trim();
 const DEVICE_TOKEN = (process.env.CHARM_DEVICE_TOKEN || "").trim();
 const MAX_UTTERANCE_MS = 60_000;
 const VAD_ENABLED = process.env.CHARM_VAD !== "0";
+const AEC_ENABLED = process.env.CHARM_AEC !== "0";
+const FRAME_MS = 60;
 
 class CharmsideError extends Error {}
 
@@ -93,7 +96,6 @@ async function handleTurn(ws, session, userKey, transcript) {
     sendJson(ws, { session_id, type: "tts", state: "stop" });
     return;
   }
-
   const context = await charmApi("context", { query: { user_key: userKey } });
   const messages = [
     { role: "system", content: contextPrompt(context.profile, context.memory) },
@@ -103,6 +105,7 @@ async function handleTurn(ws, session, userKey, transcript) {
   const splitter = new SentenceSplitter();
   const filter = new ActionFilter();
   const spoken = [];
+  const gen = session.abortGen;
   let full = "";
 
   sendJson(ws, { session_id, type: "tts", state: "start" });
@@ -121,14 +124,14 @@ async function handleTurn(ws, session, userKey, transcript) {
       model: MODEL,
       base: DEEPSEEK_BASE,
     })) {
-      if (session.aborted) break;
+      if (session.abortGen !== gen) break;
       full += delta;
       const speakable = filter.push(delta);
       if (speakable) {
         for (const sentence of splitter.push(speakable)) enqueue(sentence);
       }
     }
-    if (!session.aborted) {
+    if (session.abortGen === gen) {
       const tail = filter.flush();
       if (tail) {
         for (const sentence of splitter.push(tail)) enqueue(sentence);
@@ -139,7 +142,7 @@ async function handleTurn(ws, session, userKey, transcript) {
     await chain.promise;
 
     const { actions } = extractActions(full);
-    if (actions.length && !session.aborted) {
+    if (actions.length && session.abortGen === gen) {
       try {
         await charmApi("actions", {
           method: "POST",
@@ -155,12 +158,14 @@ async function handleTurn(ws, session, userKey, transcript) {
     }
   } catch (e) {
     log("llm", e.message);
-    if (!spoken.length) {
+    if (!spoken.length && session.abortGen === gen) {
       await speakChunks(ws, session, ["我这边有点卡，再说一次好吗？"]);
     }
   }
 
-  sendJson(ws, { session_id, type: "tts", state: "stop" });
+  if (session.abortGen === gen) {
+    sendJson(ws, { session_id, type: "tts", state: "stop" });
+  }
 }
 
 function extractActions(text) {
@@ -213,8 +218,14 @@ async function speakChunks(ws, session, sentences) {
     const pcm16k = resamplePcm16(pcm, 24000, 16000);
     const pcm24k = resamplePcm16(pcm16k, 16000, 24000);
     rememberSpoken(session.spokenLog, sentence);
-    // Real-time pacing keeps our speaking window honest, so the VAD can ignore itself.
-    await session.pacer.play(encoder.frames(pcm24k));
+    // Full duplex: tell the canceller what the speaker is about to play.
+    session.aec?.pushReference(pcm16k);
+    // Pace in real time so the reference and the mic stay aligned, and stop
+    // instantly if the user starts talking over us.
+    const gen = session.abortGen;
+    await session.pacer.play(encoder.frames(pcm24k), {
+      shouldStop: () => session.abortGen !== gen,
+    });
   }
 }
 
@@ -262,6 +273,10 @@ wss.on("connection", (ws, req) => {
     decoder: null,
     vad: VAD_ENABLED ? new EnergyVad() : null,
     vadDelimited: false,
+    aec: AEC_ENABLED ? createEchoCanceller({ sampleRate: 16000 }) : null,
+    // Bumped on barge-in so an in-flight answer stops generating and playing.
+    abortGen: 0,
+    pendingUtterance: null,
     busy: false,
     spokenLog: [],
     pacer: new AudioPacer({ frameMs: 60, tailMs: 280, send: (frame) => sendAudio(ws, frame) }),
@@ -280,27 +295,40 @@ wss.on("connection", (ws, req) => {
         const hardLimit = session.frames * 60 > MAX_UTTERANCE_MS;
 
         const framePcm = session.decoder.push(data);
+        if (!framePcm.length) return;
 
-        if (session.vad && framePcm.length) {
-          const { event, pcm } = session.vad.push(framePcm);
+        // Without echo cancellation the audio was never cleaned, but the device's
+        // explicit stop still delimits a turn, so keep collecting all of it.
+        const cleaned = session.aec ? session.aec.process(framePcm) : null;
+        const analysed = cleaned ? cleaned.pcm : framePcm;
+        session.utterance.push(analysed);
+        // Bound memory if the device never sends stop and VAD never fires.
+        if (session.utterance.length > Math.ceil(MAX_UTTERANCE_MS / FRAME_MS) + 60) {
+          session.utterance.shift();
+        }
+
+        if (session.vad) {
           const speaking = session.busy || session.pacer.isSpeaking();
-          if (event === "start") {
-            if (speaking) {
-              // Half duplex: never listen into our own playback.
+          const { event, pcm } = session.vad.push(analysed);
+
+          if (event === "start" && speaking) {
+            if (session.aec) {
+              log("barge-in", deviceId);
+              await abortSpeaking(ws, session);
+              session.aborted = false;
+            } else {
+              // Without echo cancellation we cannot safely listen to ourselves.
               session.vad.reset();
               session.echoDropped += 1;
-            } else {
-              log("speech start", deviceId);
             }
           } else if (event === "end") {
-            if (speaking) {
+            if (speaking && !session.aec) {
               session.vad.reset();
               session.echoDropped += 1;
             } else if (pcm && pcm.length) {
-              session.decoder = createUplinkDecoder();
-              session.frames = 0;
               session.vadDelimited = true;
-              await startTurn(ws, session, pcm);
+              session.frames = 0;
+              queueUtterance(ws, session, pcm);
             }
           }
         }
@@ -330,6 +358,7 @@ wss.on("connection", (ws, req) => {
         session.decoder = createUplinkDecoder();
         session.vad?.reset();
         session.vadDelimited = false;
+        session.utterance = [];
         session.frames = 0;
         return;
       }
@@ -352,11 +381,15 @@ wss.on("connection", (ws, req) => {
     }
   });
 
-  ws.on("close", () => log("closed", deviceId));
+  ws.on("close", () => {
+    session.aec?.destroy();
+    log("closed", deviceId);
+  });
   ws.on("error", (e) => log("socket error", e.message));
 });
 
 async function abortSpeaking(ws, session) {
+  session.abortGen += 1;
   session.aborted = true;
   session.pacer?.stop();
   sendJson(ws, { session_id: session.id, type: "tts", state: "stop" });
@@ -365,26 +398,52 @@ async function abortSpeaking(ws, session) {
 async function finishTurn(ws, session) {
   if (!session.listening || !session.decoder) return;
   session.listening = false;
-  const pcm = session.decoder.finish();
+  session.decoder.finish();
   session.decoder = null;
   session.vad?.reset();
-  if (pcm.length < 16000) {
-    // The VAD already answered this utterance; the device's "stop" is just bookkeeping.
-    if (session.vadDelimited) {
-      session.vadDelimited = false;
-      return;
-    }
-    sendJson(ws, { session_id: session.id, type: "stt", text: "" });
+
+  const pcm = Buffer.concat(session.utterance);
+  session.utterance = [];
+
+  if (session.vadDelimited) {
+    // The VAD already answered this utterance; the device's "stop" is only bookkeeping.
+    session.vadDelimited = false;
     return;
   }
-  session.vadDelimited = false;
-  await startTurn(ws, session, pcm);
+  if (pcm.length < 16000) return;
+  queueUtterance(ws, session, pcm);
+}
+
+/**
+ * Serialise turns: one utterance is answered at a time, and speech captured
+ * during an answer is kept and handled right after it.
+ */
+function queueUtterance(ws, session, pcm) {
+  session.utterance = [];
+  if (session.turnChain) {
+    // A turn is already running (or about to); hand this one to it instead of
+    // dropping it. The loop picks it up as soon as the current turn finishes.
+    session.pendingUtterance = pcm;
+    return;
+  }
+  session.turnChain = (async () => {
+    let next = pcm;
+    while (next) {
+      await startTurn(ws, session, next).catch((e) => log("turn", e.message));
+      next = session.pendingUtterance;
+      session.pendingUtterance = null;
+      if (next && next.length < 16000) next = null;
+    }
+  })().finally(() => {
+    session.turnChain = null;
+  });
 }
 
 /** One utterance, however it was delimited (button release or VAD). */
 async function startTurn(ws, session, pcm) {
   if (session.busy) return;
   session.busy = true;
+  session.aborted = false;
   try {
     let transcript = "";
     try {

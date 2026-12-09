@@ -21,11 +21,12 @@ export class AudioPacer {
   }
 
   /** Sends frames one per frameMs and holds the speaking window open until the tail. */
-  async play(frames, { now = Date.now() } = {}) {
+  async play(frames, { now = Date.now(), shouldStop } = {}) {
     const list = Array.from(frames);
     if (!list.length) return;
     this.until = Math.max(this.until, now + list.length * this.frameMs + this.tailMs);
     for (let i = 0; i < list.length; i++) {
+      if (shouldStop && shouldStop()) return;
       this.send(list[i]);
       if (i < list.length - 1) await this.sleep(this.frameMs);
     }

@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import WebSocket from "ws";
 import { createUplinkEncoder } from "./helpers.mjs";
+import { floatToPcm16, pcm16ToFloat } from "../src/aec.mjs";
+import { resamplePcm16 } from "../src/codec.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(__dirname, "..", "src", "server.mjs");
@@ -18,6 +20,21 @@ function pcm16(samples) {
   const buf = Buffer.alloc(samples.length * 2);
   samples.forEach((v, i) => buf.writeInt16LE(v, i * 2));
   return buf;
+}
+
+/** The exact 24 kHz tone the mock TTS returns, as the device would play it. */
+function mockTtsTone({ ms = 2000, rate = 24000, amplitude = 2500 } = {}) {
+  const samples = Math.round((rate * ms) / 1000);
+  return pcm16(Array.from({ length: samples }, (_, i) => Math.round(amplitude * Math.sin(i / 11))));
+}
+
+function tone({ hz, ms, rate = 16000, amplitude = 0.3 }) {
+  const samples = Math.round((rate * ms) / 1000);
+  const out = new Float32Array(samples);
+  for (let i = 0; i < samples; i++) {
+    out[i] = amplitude * Math.sin((2 * Math.PI * hz * i) / rate);
+  }
+  return out;
 }
 
 async function readBody(req) {
@@ -319,6 +336,116 @@ test("gateway ignores its own words coming back through the microphone", async (
   await wait(1200);
 
   assert.equal(chatCalls, 1, "the echoed sentence must not reach the model again");
+
+  ws.close();
+});
+
+test("the user can talk over Charm and it stops to listen", async (t) => {
+  const mockPort = MOCK_PORT + 6;
+  const gwPort = GATEWAY_PORT + 6;
+  const transcripts = ["今天天气怎么样", "那明天呢"];
+  let asrCalls = 0;
+  let chatCalls = 0;
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, `http://127.0.0.1:${mockPort}`);
+    for await (const _ of req) {
+      /* drain */
+    }
+    if (url.pathname === "/v1/tools/asr") {
+      const text = transcripts[Math.min(asrCalls, transcripts.length - 1)];
+      asrCalls += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ text }));
+      return;
+    }
+    if (url.pathname === "/chat/completions") {
+      chatCalls += 1;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      // A long answer, so there is time to interrupt it.
+      for (const part of ["今天多云转晴，", "气温十八到二十四度。", "晚上有点凉。", "记得加件外套。"]) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: part } }] })}\n\n`);
+      }
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    if (url.pathname === "/v1/tools/tts") {
+      res.writeHead(200);
+      res.end(mockTtsTone({ ms: 2000 }));
+      return;
+    }
+    if (url.pathname === "/api/internal/voice") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ profile: "# p", memory: "# m", allowed: true, pending: [] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.listen(mockPort);
+  await once(server, "listening");
+
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({
+      PORT: String(gwPort),
+      DEEPSEEK_BASE_URL: `http://127.0.0.1:${mockPort}`,
+      CHARM_API_BASE: `http://127.0.0.1:${mockPort}`,
+    }),
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    server.close();
+  });
+  await waitForPort(gwPort);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${gwPort}/xiaozhi/v1/`, {
+    headers: { Authorization: "Bearer device-token", "Device-Id": "aa:bb:cc:dd:ee:03" },
+  });
+  await once(ws, "open");
+
+  const messages = [];
+  ws.on("message", (data, isBinary) => {
+    if (!isBinary) messages.push(JSON.parse(data.toString()));
+  });
+
+  const encoder = createUplinkEncoder();
+  const send = (samples) => {
+    for (const frame of encoder.frames(floatToPcm16(samples))) ws.send(frame, { binary: true });
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  ws.send(JSON.stringify({ type: "hello", version: 1, transport: "websocket" }));
+  await waitFor(() => messages.some((m) => m.type === "hello"));
+  ws.send(JSON.stringify({ type: "listen", state: "start" }));
+
+  // First question.
+  send(tone({ hz: 500, ms: 800, amplitude: 0.35 }));
+  send(new Float32Array(16000));
+
+  // Wait until Charm has started answering.
+  await waitFor(() => messages.some((m) => m.type === "tts" && m.state === "sentence_start"), 20000);
+  assert.equal(chatCalls, 1);
+
+  // Talk over it. The device hears our playback plus the user, so feed both
+  // back together: exactly the case the canceller exists for.
+  const echo16k = pcm16ToFloat(resamplePcm16(mockTtsTone({ ms: 2000 }), 24000, 16000));
+  const user = tone({ hz: 1000, ms: 900, amplitude: 0.45 });
+  const echoPlusUser = new Float32Array(16000);
+  for (let i = 0; i < echoPlusUser.length; i++) {
+    const ref = echo16k[i % echo16k.length] || 0;
+    echoPlusUser[i] = ref * 0.7 + (user[i] || 0);
+  }
+  send(echoPlusUser);
+  send(new Float32Array(16000));
+
+  // Charm must stop mid-answer and then handle the new question.
+  await waitFor(() => chatCalls >= 2, 25000);
+
+  const stops = messages.filter((m) => m.type === "tts" && m.state === "stop").length;
+  assert.ok(stops >= 1, "the aborted answer should emit tts stop");
+  assert.equal(asrCalls, 2, "both utterances should be transcribed");
+  assert.equal(chatCalls, 2, "the interrupting question should reach the model");
 
   ws.close();
 });
