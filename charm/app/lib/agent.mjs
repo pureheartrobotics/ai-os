@@ -163,10 +163,10 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
   [[ACTION:memory_append|一句话]]
   [[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]
 - memory_append 只写一条长期有用的事实（不超过 24 字），不要把整句话抄进去；寒暄、一次性请求不要写。
-- calendar_add 的时间必须是 YYYY-MM-DD HH:MM（24 小时制），只写整天就只写日期；不确定具体时间就先问用户，不要猜。
+- calendar_add 的时间优先写成 YYYY-MM-DD HH:MM（24 小时制）；用户只说「明天」「周五」也可以照原话写。
+- reminders_add 的时间也照原话写即可（「明天下午三点」「周五晚上」都认），但「晚点」「有空的时候」这种系统无法解析，要先问清具体时间。
 - 用户问日程时直接看下面「最近日程」，不要编造。
 - 邮件只能读：你拿不到正文，也**不能回复、删除或标记已读**。用户要发信时说明现在做不到。
-- reminders_add 的时间请尽量写成 YYYY-MM-DD HH:MM，这样到点设备能主动提醒；只有「周五晚上」这种写法时也会存，但不会主动响。
 - 不要假装已经完成尚未确认的写入。
 
 ## 用户档案

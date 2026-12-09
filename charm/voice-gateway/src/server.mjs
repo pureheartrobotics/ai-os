@@ -257,7 +257,8 @@ function contextPrompt(profile, memory, calendar = "", mail = "") {
   [[ACTION:memory_append|一句话]]
   [[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]
 - memory_append 只写一条长期有用的事实（不超过 24 字）；寒暄和一次性请求不要写。
-- calendar_add 的时间必须是 YYYY-MM-DD HH:MM；不确定时间就先问，不要猜。
+- calendar_add 的时间优先写成 YYYY-MM-DD HH:MM；用户只说「明天」「周五」也可以照原话写。
+- reminders_add 的时间照原话写即可（「明天下午三点」「周五晚上」都认）；「晚点」「有空的时候」这种要先问清。
 - 用户问日程时看下面「最近日程」，不要编造。
 - 邮件只能读：拿不到正文，也不能回复、删除或标记已读。用户要发信时说明做不到。
 - 这些写入要用户确认后才生效，不要说你已经写好了。

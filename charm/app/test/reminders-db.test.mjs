@@ -62,7 +62,7 @@ test("future reminders are not claimed yet", async () => {
 });
 
 test("a reminder with no due time never fires but is still listed", async () => {
-  const created = await addReminder(KEY, { text: "记得买菜", when: "周五晚上" });
+  const created = await addReminder(KEY, { text: "记得买菜", when: "有空的时候" });
   assert.equal(created.dueAt, null);
 
   const due = await claimDueReminders(KEY);

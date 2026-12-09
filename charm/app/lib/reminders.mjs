@@ -11,6 +11,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
+import { resolveWhen } from "./when.mjs";
 
 /** Grace period: a reminder still fires if the gateway reconnects shortly after. */
 const LATE_GRACE_MS = 10 * 60 * 1000;
@@ -19,63 +20,36 @@ const MAX_LATENESS_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Turn a spoken time into an instant.
- * Accepts "YYYY-MM-DD HH:MM", "YYYY-MM-DD", and ISO strings; anything else is null.
- * Deliberately strict: relative phrases are resolved by the model, not here.
+ *
+ * Delegates to `resolveWhen`, so "周五晚上" and "明天下午三点" now resolve too.
+ * Anything ambiguous ("三点" with no day, "今天早上" said at night) still returns
+ * null: a reminder must never ring at a time nobody said.
  */
-export function reminderDueAt(whenText, { offsetMinutes = 480 } = {}) {
-  const raw = String(whenText || "").trim();
-  if (!raw) return null;
-
-  const day = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/.exec(raw);
-  if (day) {
-    const [, y, mo, d, hh, mm] = day;
-    const year = Number(y);
-    const month = Number(mo);
-    const date = Number(d);
-    const hour = hh === undefined ? 9 : Number(hh); // a bare date means "that morning"
-    const minute = mm === undefined ? 0 : Number(mm);
-
-    // Reject 2026-13-01 or 25:00 instead of letting Date.UTC roll them over into
-    // a different day: a reminder must never fire on a date the user did not say.
-    if (month < 1 || month > 12) return null;
-    if (date < 1 || date > 31) return null;
-    if (hour > 23 || minute > 59) return null;
-
-    const asUtc = new Date(Date.UTC(year, month - 1, date));
-    if (
-      asUtc.getUTCFullYear() !== year ||
-      asUtc.getUTCMonth() !== month - 1 ||
-      asUtc.getUTCDate() !== date
-    ) {
-      // e.g. 2026-02-30
-      return null;
-    }
-
-    const ms =
-      Date.UTC(year, month - 1, date, hour, minute) - offsetMinutes * 60_000;
-    if (Number.isNaN(ms)) return null;
-    return new Date(ms).toISOString();
-  }
-
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) {
-    const ms = Date.parse(raw);
-    return Number.isNaN(ms) ? null : new Date(ms).toISOString();
-  }
-
-  return null;
+export function reminderDueAt(whenText, { offsetMinutes = 480, now = new Date() } = {}) {
+  const resolved = resolveWhen(whenText, { now, offsetMinutes });
+  return resolved ? resolved.iso : null;
 }
 
 /** Store a reminder, computing due_at when the wording allows it. */
-export async function addReminder(userKey, { text, when, offsetMinutes = 480 }) {
+export async function addReminder(userKey, { text, when, offsetMinutes = 480, now = new Date() }) {
   const id = `rem_${randomBytes(5).toString("hex")}`;
   const whenText = String(when || "").slice(0, 120);
-  const dueAt = reminderDueAt(whenText, { offsetMinutes });
+  const resolved = resolveWhen(whenText, { now, offsetMinutes });
+  const dueAt = resolved ? resolved.iso : null;
   await sql(
     `insert into charm_reminders (id, user_key, text, when_text, due_at)
      values ($1, $2, $3, $4, $5)`,
     [id, userKey, String(text || "").slice(0, 500), whenText, dueAt]
   );
-  return { id, text, when: whenText, dueAt };
+  return {
+    id,
+    text,
+    when: whenText,
+    dueAt,
+    // Surfaced so the caller can tell the user we shifted a past weekday forward.
+    adjusted: resolved?.adjusted || null,
+    allDay: resolved?.allDay ?? false,
+  };
 }
 
 /**

@@ -8,6 +8,7 @@
 import { randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { parseCalendar } from "./ics.mjs";
+import { resolveWhen } from "./when.mjs";
 import {
   describeEvent,
   expandEvents,
@@ -179,7 +180,12 @@ export async function calendarContext(userKey, { date = new Date(), days = 2 } =
 
 /**
  * Parse a spoken time into an ISO instant.
- * Accepts "2026-12-12 15:00", "20261212T150000", and ISO with a zone.
+ *
+ * Absolute forms keep their calendar-specific meaning: a bare date is an all-day
+ * event at local midnight, not a 09:00 reminder. Relative phrasing ("周五晚上",
+ * "明天下午三点") falls back to the shared resolver so a calendar entry and a
+ * reminder never disagree about what the same words mean.
+ *
  * Returns null when we cannot be sure, so the caller can ask instead of guessing.
  */
 export function parseWhen(text, { now = new Date(), offsetMinutes = 480 } = {}) {
@@ -188,10 +194,23 @@ export function parseWhen(text, { now = new Date(), offsetMinutes = 480 } = {}) 
 
   const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(raw);
   if (iso) {
-    const [, y, mo, d, hh = "00", mi = "00"] = iso;
+    const [, y, mo, d, hh, mi] = iso;
+    const hour = hh === undefined ? 0 : Number(hh);
+    const minute = mi === undefined ? 0 : Number(mi);
+    if (Number(mo) < 1 || Number(mo) > 12) return null;
+    if (Number(d) < 1 || Number(d) > 31) return null;
+    if (hour > 23 || minute > 59) return null;
+    const check = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
+    if (
+      check.getUTCFullYear() !== Number(y) ||
+      check.getUTCMonth() !== Number(mo) - 1 ||
+      check.getUTCDate() !== Number(d)
+    ) {
+      return null;
+    }
     return {
-      iso: new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mi) - offsetMinutes * 60_000).toISOString(),
-      allDay: !iso[4],
+      iso: new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d), hour, minute) - offsetMinutes * 60_000).toISOString(),
+      allDay: hh === undefined,
     };
   }
 
@@ -204,7 +223,17 @@ export function parseWhen(text, { now = new Date(), offsetMinutes = 480 } = {}) 
     };
   }
 
-  // "明天下午三点" style phrasing is left to the model; it must send a date.
-  void now;
-  return null;
+  const relative = resolveWhen(raw, { now, offsetMinutes });
+  if (!relative) return null;
+  if (!relative.allDay) return { iso: relative.iso, allDay: false };
+
+  // A calendar entry without a clock time is an all-day event: it belongs at
+  // local midnight, not at the reminder resolver's default hour.
+  const local = new Date(Date.parse(relative.iso) + offsetMinutes * 60_000);
+  const midnight = Date.UTC(
+    local.getUTCFullYear(),
+    local.getUTCMonth(),
+    local.getUTCDate()
+  ) - offsetMinutes * 60_000;
+  return { iso: new Date(midnight).toISOString(), allDay: true };
 }
