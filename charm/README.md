@@ -71,6 +71,13 @@ uvicorn charm_agent.main:app --reload --port 8787
 重复日程（`RRULE` 的 DAILY / WEEKLY / MONTHLY，含 `BYDAY`、`COUNT`、`UNTIL`）会展开成
 具体日期；不支持的规则退化成「只发生一次」，不会假装它每天都有。
 
+**已知限制**
+
+- 接口最多返回 14 天内的日程（`/v1/me/calendar?days=N`，N 上限 14），更远的日程不会展开。
+- 地址校验是按主机名字符串做的，能挡住直连内网和重定向，但挡不住 DNS rebinding
+  （域名先解析到公网、再改到内网）。真要防这一层，需要在出口做解析后 IP 校验。
+- 订阅只在缓存过期（10 分钟）时抓取；抓取失败会继续用旧副本，`last_error` 里记原因。
+
 ## 文档
 
 - [产品简报](docs/product-brief.md)

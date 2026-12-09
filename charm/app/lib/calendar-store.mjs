@@ -7,6 +7,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
+import { parseCalendar } from "./ics.mjs";
 import {
   describeEvent,
   expandEvents,
@@ -109,9 +110,11 @@ export async function eventsForDay(userKey, { date = new Date(), days = 1, limit
   let feedEvents = [];
   if (feed) {
     const refreshed = await refreshFeedIfStale(userKey);
-    if (refreshed.ok && refreshed.events) feedEvents = refreshed.events;
-    else if (refreshed.ics) {
-      const { parseCalendar } = await import("./ics.mjs");
+    if (refreshed.events) {
+      feedEvents = refreshed.events;
+    } else if (refreshed.ics) {
+      // Cache hit (or a failed refresh that still has an old copy): the raw
+      // feed is what we keep, so parse it here.
       feedEvents = parseCalendar(refreshed.ics).events;
     }
   }

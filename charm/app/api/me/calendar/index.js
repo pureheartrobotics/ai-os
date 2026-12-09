@@ -20,6 +20,8 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === "GET") {
+      // Capped at 14 days: a longer range mostly returns noise, and the
+      // expanded recurring events would blow up the response.
       const days = Math.min(14, Math.max(1, Number(url.searchParams.get("days") || 2)));
       const data = await eventsForDay(userKey, { days });
       const feed = await getFeed(userKey);
