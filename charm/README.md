@@ -20,28 +20,27 @@
 
 未做（有意留给下一阶段）：真实每用户云 VM、5G、指纹、真机 OLED 角色 UI、邮箱/日历真连接器。
 
-## 快速跑起来
+## 怎么打开（手机 Grok Build）
+
+不需要你自己开终端调试。在对话里确认 **Publish** 后，从聊天里的 **应用 pill** 打开 Charm 即可。
+
+发布目录是 [`charm/app`](app/)（手机壳 + 同进程 API）。绑定密钥名：`DEEPSEEK_API_KEY`（在 Grok Build / Secrets 里填，不要贴到聊天）。
+
+未绑 Key 时是**样例模式**，界面和按住说话流程仍可点；绑好 Key 后走真实 DeepSeek。
+
+## 开发者本机（可选）
 
 ```bash
-cd charm/server
-python3 -m venv .venv
-source .venv/bin/activate
+# 推荐：与发布相同的 Node 应用
+cd charm/app && npm install && npm start
+# 打开 http://127.0.0.1:8787/
+
+# 或：Python API + charm/web 静态页
+cd charm/server && source .venv/bin/activate
 pip install -r requirements.txt
 export DEEPSEEK_API_KEY=sk-...
 uvicorn charm_agent.main:app --reload --port 8787
 ```
-
-手机或浏览器打开 **`http://<这台机器局域网IP>:8787/`**（假 Charm 客户端）。  
-API 文档仍在 `http://127.0.0.1:8787/docs`。
-
-另开终端：
-
-```bash
-cd charm/server && source .venv/bin/activate
-python ../scripts/smoke_demo.py
-```
-
-> 手机访问需同一 Wi‑Fi；麦克风只在 HTTPS 或 localhost 下稳定可用。本机可用，外网调试请自行加反向代理 / tunnel。
 
 ## 文档
 
