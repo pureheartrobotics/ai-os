@@ -1,9 +1,8 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 
 import {
-  MAX_TEXT_CHARS,
   enqueueApprovals,
-  getMemory,
+  getTurnContext,
   listPendingApprovals,
   resolveApproval,
   takeTurn,
@@ -54,8 +53,11 @@ export default async function handler(req, res) {
     const action = url.searchParams.get("action") || "";
 
     if (req.method === "GET" && action === "context") {
+      // `q` is what the user just said, so we only send the memory that matters
+      // for this turn; without it, the stable core block.
       const userKey = requireUserKey(url.searchParams.get("user_key"));
-      sendJson(res, 200, await getMemory(userKey));
+      const query = url.searchParams.get("q") || "";
+      sendJson(res, 200, await getTurnContext(userKey, query));
       return;
     }
 
@@ -97,5 +99,3 @@ export default async function handler(req, res) {
     sendJson(res, e.status || 502, { detail: String(e.message || e) });
   }
 }
-
-export const maxTextChars = MAX_TEXT_CHARS;

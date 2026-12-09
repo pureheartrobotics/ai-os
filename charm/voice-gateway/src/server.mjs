@@ -96,9 +96,14 @@ async function handleTurn(ws, session, userKey, transcript) {
     sendJson(ws, { session_id, type: "tts", state: "stop" });
     return;
   }
-  const context = await charmApi("context", { query: { user_key: userKey } });
+  const context = await charmApi("context", {
+    query: { user_key: userKey, q: transcript },
+  });
   const messages = [
-    { role: "system", content: contextPrompt(context.profile, context.memory) },
+    {
+      role: "system",
+      content: contextPrompt(context.profile, context.memory_block ?? context.memory ?? ""),
+    },
     { role: "user", content: transcript },
   ];
 

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
+import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 
 const API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 const MODEL = process.env.CHARM_MODEL || "deepseek-flash";
@@ -135,7 +136,7 @@ export async function putMemory(userKey, memory) {
   );
 }
 
-export function systemPrompt(profile, memory) {
+export function systemPrompt(profile, memoryBlock) {
   return `你是 Charm，用户的随身个人助手。模型后端是 DeepSeek。
 用简洁、口语化的中文回复，适合语音播报（短句，少用 markdown）。
 
@@ -143,7 +144,7 @@ export function systemPrompt(profile, memory) {
 ${profile}
 
 ## 长期记忆
-${memory}
+${memoryBlock}
 
 ## 工具规则
 - 若用户要记笔记、提醒或长期记忆，在回复末尾单独一行输出机器指令：
@@ -304,8 +305,12 @@ export async function runTurn(userKey, userText) {
   if (!API_KEY) {
     raw = mockReply(userText);
   } else {
+    const picked = selectMemory(state.memory, userText);
     const messages = [
-      { role: "system", content: systemPrompt(state.profile, state.memory) },
+      {
+        role: "system",
+        content: systemPrompt(state.profile, renderMemoryBlocks(picked)),
+      },
       { role: "user", content: userText },
     ];
     const useTools = wantsWebTools(userText);
@@ -331,6 +336,22 @@ export async function runTurn(userKey, userText) {
 export async function getMemory(userKey) {
   const state = await getUserState(userKey);
   return { profile: state.profile, memory: state.memory };
+}
+
+/**
+ * What a chat turn needs to know: the profile, the stable memory core, and only
+ * the entries relevant to this turn's words.
+ */
+export async function getTurnContext(userKey, query = "") {
+  const state = await getUserState(userKey);
+  const picked = selectMemory(state.memory, query);
+  return {
+    profile: state.profile,
+    core: picked.core,
+    relevant: picked.relevant,
+    memory_block: renderMemoryBlocks(picked),
+    memory_stats: picked.stats,
+  };
 }
 
 export function isValidApprovalId(approvalId) {
