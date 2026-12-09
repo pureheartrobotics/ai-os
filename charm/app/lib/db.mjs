@@ -30,6 +30,7 @@ create table if not exists charm_reminders (
   when_text text not null default '',
   due_at timestamptz,
   notified_at timestamptz,
+  repeat_rule jsonb,
   done boolean not null default false,
   created_at timestamptz not null default now()
 );
@@ -82,6 +83,7 @@ create index if not exists charm_calendar_events_user on charm_calendar_events (
 const MIGRATIONS = [
   "alter table charm_reminders add column if not exists due_at timestamptz",
   "alter table charm_reminders add column if not exists notified_at timestamptz",
+  "alter table charm_reminders add column if not exists repeat_rule jsonb",
   `create index if not exists charm_reminders_due
      on charm_reminders (due_at) where due_at is not null and notified_at is null`,
 ];

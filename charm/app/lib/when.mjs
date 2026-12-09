@@ -245,21 +245,3 @@ export function resolveWhen(input, { now = new Date(), offsetMinutes = 480 } = {
 
   return result;
 }
-
-/** True when this wording can become a reminder that actually rings. */
-export function isRingable(value, options) {
-  return resolveWhen(value, options) !== null;
-}
-
-/** Rewrite a spoken time as a plain "YYYY-MM-DD HH:MM" for storage. */
-export function formatWhen(value, { now = new Date(), offsetMinutes = 480 } = {}) {
-  const resolved = resolveWhen(value, { now, offsetMinutes });
-  if (!resolved) return null;
-  const local = new Date(Date.parse(resolved.iso) + offsetMinutes * 60_000);
-  const y = local.getUTCFullYear();
-  const mo = String(local.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(local.getUTCDate()).padStart(2, "0");
-  const hh = String(local.getUTCHours()).padStart(2, "0");
-  const mm = String(local.getUTCMinutes()).padStart(2, "0");
-  return `${y}-${mo}-${d} ${hh}:${mm}`;
-}

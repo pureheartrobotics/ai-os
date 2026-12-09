@@ -350,7 +350,12 @@ export async function runTurn(userKey, userText) {
           calendar.text,
           mail.text,
           upcoming.length
-            ? upcoming.map((r) => `- ${r.whenText || r.dueAt} ${r.text}`).join("\n")
+            ? upcoming
+                .map(
+                  (r) =>
+                    `- ${r.whenText || r.dueAt} ${r.text}${r.repeatLabel ? `（${r.repeatLabel}重复）` : ""}`
+                )
+                .join("\n")
             : ""
         ),
       },
@@ -404,7 +409,12 @@ export async function getTurnContext(userKey, query = "") {
   const calendar = await calendarContext(userKey).catch(() => ({ text: "", count: 0 }));
   const reminders = await listUpcomingReminders(userKey).catch(() => []);
   const reminderText = reminders.length
-    ? reminders.map((r) => `- ${r.whenText || r.dueAt} ${r.text}`).join("\n")
+    ? reminders
+        .map(
+          (r) =>
+            `- ${r.whenText || r.dueAt} ${r.text}${r.repeatLabel ? `（${r.repeatLabel}重复）` : ""}`
+        )
+        .join("\n")
     : "";
   // Only touch the mailbox when the turn is actually about mail: it is a
   // network round trip to someone else's server.

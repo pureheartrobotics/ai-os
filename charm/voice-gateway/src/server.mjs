@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { EnergyVad } from "./vad.mjs";
 import { createEchoCanceller } from "./aec.mjs";
-import { AudioPacer, isEcho, rememberSpoken } from "./speech.mjs";
+import { AudioPacer, confirmationLine, isEcho, rememberSpoken } from "./speech.mjs";
 import { runPreflight } from "./preflight.mjs";
 import {
   ActionFilter,
@@ -608,18 +608,8 @@ async function handleConfirmation(ws, session, decision) {
       body: { user_key: session.userKey, id: first.id, allow: decision === "allow" },
     });
     const ok = decision === "allow" && result?.applied?.ok;
-    // A reminder with no parseable time is stored but will never fire; saying
-    // "记下了" alone would leave the user waiting for a buzz that never comes.
-    const silent =
-      decision === "allow" &&
-      result?.applied?.reminder &&
-      result.applied.reminder.dueAt === null;
     await speakChunks(ws, session, [
-      !ok
-        ? "好，这次就不记了。"
-        : silent
-          ? "记下了，不过这条没有具体时间，到点不会主动响。"
-          : "好的，已经记下了。",
+      confirmationLine({ allowed: ok, applied: result?.applied }),
     ]);
     sendJson(ws, { session_id: session.id, type: "tts", state: "stop" });
     return true;

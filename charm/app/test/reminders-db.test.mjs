@@ -120,3 +120,101 @@ test("another user's reminders are never claimed", async () => {
   const due = await claimDueReminders(KEY);
   assert.equal(due.find((r) => r.id === "rem_other00001"), undefined);
 });
+
+test("a repeating reminder rings, then moves to its next occurrence", async () => {
+  const now = new Date("2026-12-09T00:00:00.000Z"); // 08:00 local
+  const created = await addReminder(KEY, {
+    text: "起床",
+    when: "每天八点",
+    now,
+  });
+  assert.ok(created.repeat, "每天八点 must be stored as a repeating rule");
+  assert.equal(created.dueAt, "2026-12-09T00:00:00.000Z");
+
+  const first = await claimDueReminders(KEY, {
+    now: new Date("2026-12-09T00:00:30.000Z"),
+  });
+  const hit = first.find((r) => r.id === created.id);
+  assert.ok(hit, "the first occurrence should fire");
+  assert.equal(hit.nextDueAt, "2026-12-10T00:00:00.000Z");
+
+  // It must not fire again the same day...
+  const again = await claimDueReminders(KEY, {
+    now: new Date("2026-12-09T00:01:00.000Z"),
+  });
+  assert.equal(again.find((r) => r.id === created.id), undefined);
+
+  // ...but it must fire the next day at the same time.
+  const tomorrow = await claimDueReminders(KEY, {
+    now: new Date("2026-12-10T00:00:30.000Z"),
+  });
+  assert.ok(
+    tomorrow.find((r) => r.id === created.id),
+    "a daily reminder must ring again the next day"
+  );
+});
+
+test("a repeating reminder is announced once even if claimed twice in one tick", async () => {
+  const now = new Date("2026-12-09T00:00:00.000Z");
+  const created = await addReminder(KEY, { text: "吃药", when: "每天八点", now });
+
+  const at = new Date("2026-12-09T00:00:20.000Z");
+  const results = await Promise.all([
+    claimDueReminders(KEY, { now: at }),
+    claimDueReminders(KEY, { now: at }),
+  ]);
+  const hits = results.flat().filter((r) => r.id === created.id);
+  assert.equal(hits.length, 1, "two gateways must not both announce the same occurrence");
+});
+
+test("a repeating reminder keeps its time of day across occurrences", async () => {
+  const now = new Date("2026-12-09T01:00:00.000Z"); // 09:00 local
+  const created = await addReminder(KEY, { text: "站会", when: "每个工作日早上九点", now });
+  assert.ok(created.repeat);
+  assert.deepEqual(created.repeat.days, [1, 2, 3, 4, 5]);
+
+  const hit = (await claimDueReminders(KEY, { now })).find((r) => r.id === created.id);
+  assert.ok(hit);
+  // Next working day at 09:00 local.
+  const nextLocal = new Date(Date.parse(hit.nextDueAt) + 480 * 60_000);
+  assert.equal(nextLocal.getUTCHours(), 9);
+  assert.ok([1, 2, 3, 4, 5].includes(nextLocal.getUTCDay()));
+});
+
+test("completing a repeating reminder stops it", async () => {
+  const now = new Date("2026-12-09T00:00:00.000Z");
+  const created = await addReminder(KEY, { text: "遛狗", when: "每天八点", now });
+  assert.equal(await completeReminder(KEY, created.id), true);
+
+  const later = await claimDueReminders(KEY, { now: new Date("2026-12-12T00:00:30.000Z") });
+  assert.equal(later.find((r) => r.id === created.id), undefined);
+});
+
+test("a reminder with no time never gets a repeat rule", async () => {
+  const created = await addReminder(KEY, { text: "读书", when: "每天有空的时候" });
+  assert.equal(created.dueAt, null);
+  assert.equal(created.repeat, null);
+});
+
+test("monthly keeps the clock separate from the day of month", async () => {
+  const now = new Date("2026-12-09T02:00:00.000Z");
+
+  const plain = await addReminder(KEY, { text: "交房租", when: "每月15号", now });
+  assert.equal(plain.dueAt, "2026-12-15T01:00:00.000Z"); // 09:00 local default
+  assert.equal(plain.repeat.monthDay, 15);
+
+  // The "15" in "15号" must not be read as 15:00.
+  const afternoon = await addReminder(KEY, { text: "对账", when: "每月15号下午三点", now });
+  assert.equal(afternoon.dueAt, "2026-12-15T07:00:00.000Z"); // 15:00 local
+  assert.equal(afternoon.repeat.monthDay, 15);
+
+  const morning = await addReminder(KEY, { text: "例会", when: "每月1号上午十点", now: new Date("2026-12-09T02:00:00.000Z") });
+  const localHour = new Date(Date.parse(morning.dueAt) + 480 * 60_000).getUTCHours();
+  assert.equal(localHour, 10, "上午十点 must be 10:00, not the 09:00 default");
+});
+
+test("workdays read as one phrase, not five weekdays", async () => {
+  const now = new Date("2026-12-09T02:00:00.000Z");
+  const created = await addReminder(KEY, { text: "站会", when: "每个工作日早上九点", now });
+  assert.equal(created.repeatLabel, "每个工作日");
+});

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AudioPacer, isEcho, normalizeSpeech, rememberSpoken } from "../src/speech.mjs";
+import { AudioPacer, confirmationLine, isEcho, normalizeSpeech, rememberSpoken } from "../src/speech.mjs";
 
 test("pacer holds the speaking window for the audio length plus tail", async () => {
   const sent = [];
@@ -52,6 +52,34 @@ test("isEcho keeps genuinely different user speech", () => {
 test("isEcho drops a short sentence of ours that comes back verbatim", () => {
   const list = ["好，记下了。"];
   assert.equal(isEcho("好记下了", list), true);
+});
+
+test("confirmation lines distinguish the three outcomes", () => {
+  // Denied.
+  assert.equal(confirmationLine({ allowed: false, applied: null }), "好，这次就不记了。");
+  // Reminder with no time.
+  assert.match(
+    confirmationLine({ allowed: true, applied: { ok: true, reminder: { dueAt: null } } }),
+    /不会主动响/
+  );
+  // Repeating reminder says it will keep coming back.
+  assert.match(
+    confirmationLine({
+      allowed: true,
+      applied: { ok: true, reminder: { dueAt: "2026-12-10T00:00:00Z", repeatLabel: "每天" } },
+    }),
+    /每天都会提醒你/
+  );
+  // Ordinary write.
+  assert.equal(
+    confirmationLine({ allowed: true, applied: { ok: true, saved: "喜欢美式" } }),
+    "好的，已经记下了。"
+  );
+  // Duplicate detection is reported honestly rather than as a fresh write.
+  assert.match(
+    confirmationLine({ allowed: true, applied: { ok: true, skipped: "already remembered" } }),
+    /已经记过/
+  );
 });
 
 test("rememberSpoken keeps a bounded recent window", () => {

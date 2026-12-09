@@ -97,3 +97,32 @@ export function rememberSpoken(list, sentence, { keep = 8, ttlMs = 90_000, now =
   list.push(...trimmed);
   return list;
 }
+
+/**
+ * What to say after a memory/reminder write is approved or denied.
+ *
+ * Three distinct outcomes need three distinct sentences: a denied write, a
+ * reminder that will never ring, and a repeating reminder the user should know
+ * will come back.
+ */
+export function confirmationLine({ allowed, applied }) {
+  if (!allowed || !applied?.ok) {
+    return allowed ? "这次没记成功，稍后再试。" : "好，这次就不记了。";
+  }
+  const reminder = applied.reminder;
+  if (reminder) {
+    if (!reminder.dueAt) {
+      return "记下了，不过这条没有具体时间，到点不会主动响。";
+    }
+    if (reminder.repeatLabel) {
+      return `好的，已经记下了，${reminder.repeatLabel}都会提醒你。`;
+    }
+  }
+  if (applied.skipped === "already remembered") {
+    return "这条之前已经记过了。";
+  }
+  if (applied.skipped) {
+    return "记下了。";
+  }
+  return "好的，已经记下了。";
+}
