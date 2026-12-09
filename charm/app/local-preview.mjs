@@ -14,6 +14,7 @@ import voice from "./api/me/voice.js";
 import memory from "./api/me/memory.js";
 import approvals from "./api/me/approvals/index.js";
 import approvalId from "./api/me/approvals/[id].js";
+import tts from "./api/me/tts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -41,6 +42,9 @@ function match(method, pathname) {
   }
   if (method === "POST" && (pathname === "/v1/me/voice" || pathname === "/api/me/voice")) {
     return voice;
+  }
+  if (method === "POST" && (pathname === "/v1/me/tts" || pathname === "/api/me/tts")) {
+    return tts;
   }
   if (
     (method === "GET" || method === "PUT") &&

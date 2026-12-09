@@ -1,11 +1,17 @@
 {
   "framework": null,
   "outputDirectory": "public",
+  "functions": {
+    "api/**/*.js": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
     { "source": "/health", "destination": "/api/health" },
     { "source": "/v1/me", "destination": "/api/me" },
     { "source": "/v1/me/chat", "destination": "/api/me/chat" },
     { "source": "/v1/me/voice", "destination": "/api/me/voice" },
+    { "source": "/v1/me/tts", "destination": "/api/me/tts" },
     { "source": "/v1/me/memory", "destination": "/api/me/memory" },
     { "source": "/v1/me/approvals", "destination": "/api/me/approvals" },
     { "source": "/v1/me/approvals/:id", "destination": "/api/me/approvals/:id" }

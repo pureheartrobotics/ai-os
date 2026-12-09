@@ -17,6 +17,8 @@ export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_TURNS = 20;
 const RATE_MAX_WRITES = 40;
+const MAX_PENDING_APPROVALS = 30;
+const APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_PROFILE = `# Profile
 
@@ -156,11 +158,18 @@ function parseActions(text) {
 }
 
 async function enqueueApprovals(user, actions) {
-  const items = await readJson(user.approvals, []);
+  const all = await readJson(user.approvals, []);
+  const now = Date.now();
+  const kept = all.filter((i) => {
+    const ts = Date.parse(i.resolved_at || i.created_at || "") || now;
+    return now - ts < APPROVAL_TTL_MS;
+  });
+  const pendingCount = kept.filter((i) => i.status === "pending").length;
+  const room = Math.max(0, MAX_PENDING_APPROVALS - pendingCount);
   const ids = [];
-  for (const a of actions) {
+  for (const a of actions.slice(0, room)) {
     const id = `appr_${crypto.randomUUID().slice(0, 12)}`;
-    items.push({
+    kept.push({
       id,
       connector:
         a.name === "notes_write"
@@ -182,25 +191,40 @@ async function enqueueApprovals(user, actions) {
     });
     ids.push(id);
   }
-  await writeJson(user.approvals, items);
+  await writeJson(user.approvals, kept);
   return ids;
 }
 
-async function deepseekChat(messages) {
+const CHAT_TIMEOUT_MS = 18_000;
+const ASR_TIMEOUT_MS = 20_000;
+const TTS_TIMEOUT_MS = 12_000;
+
+const SEARCH_HINTS =
+  /(搜索|搜一下|查一下|查查|最新|新闻|天气|汇率|股价|官网|链接|网址|是谁|多少钱|search|latest|news|weather)/i;
+
+function wantsWebTools(text) {
+  return SEARCH_HINTS.test(text);
+}
+
+async function deepseekChat(messages, { tools = true, timeoutMs = CHAT_TIMEOUT_MS } = {}) {
+  const body = {
+    model: MODEL,
+    messages,
+    stream: false,
+    thinking: { type: "disabled" },
+    safety_check: { level: "high" },
+  };
+  if (tools) {
+    body.tools = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }];
+  }
   const res = await fetch(`${BASE}/chat/completions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${API_KEY}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      model: MODEL,
-      messages,
-      stream: false,
-      thinking: { type: "disabled" },
-      safety_check: { level: "high" },
-      tools: [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }],
-    }),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     const t = await res.text();
@@ -225,6 +249,7 @@ async function deepseekAsr(bytes, filename = "speech.wav") {
     method: "POST",
     headers: { Authorization: `Bearer ${API_KEY}` },
     body: form,
+    signal: AbortSignal.timeout(ASR_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`asr ${res.status}: ${(await res.text()).slice(0, 400)}`);
   const data = await res.json();
@@ -244,6 +269,7 @@ async function deepseekTts(text) {
       format: "wav",
       filter_markdown: true,
     }),
+    signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`tts ${res.status}: ${(await res.text()).slice(0, 400)}`);
   return Buffer.from(await res.arrayBuffer());
@@ -253,36 +279,35 @@ function mockReply(userText) {
   return `（样例模式：还没绑定 DeepSeek Key。）我听到了：「${userText}」。绑定 Key 并发布后，我会真的帮你记事和提醒。`;
 }
 
-export async function runTurn(user, userText, { speak = false } = {}) {
+export async function runTurn(user, userText) {
   const profile = await readFile(user.profile, "utf8");
   const memory = await readFile(user.memory, "utf8");
   let raw;
   if (!API_KEY) {
     raw = mockReply(userText);
   } else {
-    raw = await deepseekChat([
+    const messages = [
       { role: "system", content: systemPrompt(profile, memory) },
       { role: "user", content: userText },
-    ]);
+    ];
+    const useTools = wantsWebTools(userText);
+    try {
+      raw = await deepseekChat(messages, { tools: useTools });
+    } catch (e) {
+      // One retry without search tools: they are the usual source of slow turns.
+      raw = await deepseekChat(messages, { tools: false });
+    }
   }
   const actions = parseActions(raw);
   const reply = stripActions(raw) || "好的。";
   const pending = actions.length ? await enqueueApprovals(user, actions) : [];
-  const out = {
+  return {
     reply,
     pending_approvals: pending,
     tool_trace: actions.map((a) => ({ name: a.name, pending: true })),
     sample_mode: !API_KEY,
+    used_web_tools: API_KEY ? wantsWebTools(userText) : false,
   };
-  if (speak && reply && API_KEY) {
-    try {
-      const wav = await deepseekTts(reply);
-      out.audio_wav_base64 = wav.toString("base64");
-    } catch (e) {
-      out.tts_error = String(e.message || e);
-    }
-  }
-  return out;
 }
 
 export async function getMemory(user) {
@@ -366,4 +391,9 @@ export async function resolveApproval(user, approvalId, allow) {
 export async function asrBytes(bytes, filename) {
   if (!API_KEY) return "（样例）帮我周五订四人桌";
   return deepseekAsr(bytes, filename);
+}
+
+export async function speakText(text) {
+  if (!API_KEY) return null;
+  return deepseekTts(text);
 }

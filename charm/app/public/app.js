@@ -27,6 +27,23 @@ function apiBase() {
   return window.location.origin;
 }
 
+const REQUEST_TIMEOUT_MS = 45_000;
+
+async function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error("等太久了，请重试或改用打字");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function setMood(mood, label) {
   orb.dataset.state = mood;
   orb.className = `orb ${mood}`;
@@ -144,12 +161,40 @@ async function decideApproval(id, allow) {
 
 function playWavBase64(b64) {
   if (!b64) return;
-  player.src = `data:audio/wav;base64,${b64}`;
+  const bytes = atob(b64);
+  const buf = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) buf[i] = bytes.charCodeAt(i);
+  playBlob(new Blob([buf], { type: "audio/wav" }));
+}
+
+function playBlob(blob) {
+  const url = URL.createObjectURL(blob);
+  player.src = url;
   setMood("speaking", "在说");
-  const done = () => setMood("idle", "待命");
+  const done = () => {
+    URL.revokeObjectURL(url);
+    setMood("idle", "待命");
+  };
   player.onended = done;
   player.onerror = done;
   player.play().catch(() => done());
+}
+
+async function speak(text) {
+  if (!text) return;
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/tts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      cache: "no-store",
+    });
+    if (res.status === 204) return;
+    if (!res.ok) return;
+    playBlob(await res.blob());
+  } catch (_) {
+    /* speech is best-effort */
+  }
 }
 
 async function sendText(text) {
@@ -161,7 +206,7 @@ async function sendText(text) {
   transcriptEl.textContent = trimmed;
   replyEl.textContent = "…";
   try {
-    const res = await fetch(`${apiBase()}/v1/me/chat`, {
+    const res = await fetchWithTimeout(`${apiBase()}/v1/me/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: trimmed, speak: true }),
@@ -170,9 +215,9 @@ async function sendText(text) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(detailMessage(data, res.statusText));
     replyEl.textContent = data.reply || "（没有回复）";
+    setMood("idle", "待命");
     await refreshApprovals();
-    if (data.audio_wav_base64) playWavBase64(data.audio_wav_base64);
-    else setMood("idle", "待命");
+    await speak(data.reply);
   } catch (err) {
     replyEl.textContent = `失败：${err.message || err}`;
     setMood("idle", "出错");
@@ -316,7 +361,7 @@ async function stopRecordingAndSend() {
   try {
     const form = new FormData();
     form.append("file", wav, "speech.wav");
-    const res = await fetch(`${apiBase()}/v1/me/voice?speak=true`, {
+    const res = await fetchWithTimeout(`${apiBase()}/v1/me/voice`, {
       method: "POST",
       body: form,
       cache: "no-store",
@@ -325,9 +370,9 @@ async function stopRecordingAndSend() {
     if (!res.ok) throw new Error(detailMessage(data, res.statusText));
     transcriptEl.textContent = data.transcript || "";
     replyEl.textContent = data.reply || "（没有回复）";
+    setMood("idle", "待命");
     await refreshApprovals();
-    if (data.audio_wav_base64) playWavBase64(data.audio_wav_base64);
-    else setMood("idle", "待命");
+    await speak(data.reply);
   } catch (err) {
     replyEl.textContent = `失败：${err.message || err}`;
     setMood("idle", "出错");
