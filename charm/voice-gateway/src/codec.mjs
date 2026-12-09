@@ -15,9 +15,13 @@ export function createUplinkDecoder() {
   );
   const chunks = [];
   return {
+    /** Returns this frame's PCM16LE so a VAD can look at it. */
     push(packet) {
       const pcm = decoder.decode(packet, SAMPLE_RATE_UP / 50);
-      if (pcm && pcm.length) chunks.push(Buffer.from(pcm));
+      if (!pcm || !pcm.length) return Buffer.alloc(0);
+      const frame = Buffer.from(pcm);
+      chunks.push(frame);
+      return frame;
     },
     finish() {
       return Buffer.concat(chunks);

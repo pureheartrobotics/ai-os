@@ -48,6 +48,22 @@ export CHARM_USER_KEY_aa_bb_cc_dd_ee_ff=prod_xxxxxxxx   # 位号取自 Device-Id
 
 内部接口在 `charm/app/api/internal/voice.js`，只有带 `X-Charm-Internal` 且与口令一致的请求才会被处理。
 
+## 免按键说话（服务端 VAD）
+
+网关自带能量 VAD（`src/vad.mjs`），**不需要设备松手**：
+
+- 设备 `listen/start` 后一直推流即可，网关自己找说话起点（含 320 ms 前置缓冲，避免吃掉第一个字）
+- 连续静音约 720 ms 判定说完，自动开始识别、回答
+- 只在说话时推进对话，且 Charm 播放期间不触发，避免收进自己的声音
+- 设备仍然发 `listen/stop` 也兼容：VAD 已处理过的那一轮不会重复提交
+- 单轮上限 60 秒强制收尾，不会挂死
+
+阈值按环境噪声自适应，不需要调参。要关掉（例如设备端已有 VAD）：
+
+```bash
+export CHARM_VAD=0
+```
+
 ## 一轮对话在小智侧的时序
 
 ```text
@@ -67,11 +83,12 @@ export CHARM_USER_KEY_aa_bb_cc_dd_ee_ff=prod_xxxxxxxx   # 位号取自 Device-Id
 ## 已验证
 
 `npm test` 覆盖：60 ms 帧编解码、WAV 头、重采样、分句、机器指令过滤（不会被念出来）、
-完整「hello → listen → 流式回复 → 逐句播放 → 审批入队」链路，以及错误口令被拒。
+完整「hello → listen → 流式回复 → 逐句播放 → 审批入队」链路、错误口令被拒，
+以及 **不发 `listen/stop` 时 VAD 自动断句**（含噪声不误触发、超长强制收尾、尾静音裁剪）。
 
 ## 已知限制
 
+- VAD 基于能量，不是神经网络：极安静环境下耳语可能进不来，持续底噪很大时会提高阈值。
 - 没有 AEC：外放时可能把自己的声音收进去，建议用耳机或开设备端 AEC。
 - 打断只丢弃后续句子，正在播的那一帧仍会播完。
-- 单轮最长 60 秒。
 - 记忆每轮全量注入 system，长记忆会让首个 token 变慢。

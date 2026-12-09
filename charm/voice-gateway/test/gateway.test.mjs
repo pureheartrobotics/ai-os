@@ -180,6 +180,57 @@ test("gateway closes a device that presents the wrong token", async (t) => {
   assert.equal(code, 1008);
 });
 
+test("gateway ends the turn by itself when the device never sends stop", async (t) => {
+  const { server, calls } = startMockUpstream();
+  server.listen(MOCK_PORT + 2);
+  await once(server, "listening");
+
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({
+      PORT: String(GATEWAY_PORT + 2),
+      DEEPSEEK_BASE_URL: `http://127.0.0.1:${MOCK_PORT + 2}`,
+      CHARM_API_BASE: `http://127.0.0.1:${MOCK_PORT + 2}`,
+    }),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    server.close();
+  });
+
+  child.stderr.on("data", (d) => process.stderr.write(d));
+  await waitForPort(GATEWAY_PORT + 2);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${GATEWAY_PORT + 2}/xiaozhi/v1/`, {
+    headers: { Authorization: "Bearer device-token", "Device-Id": "aa:bb:cc:dd:ee:01" },
+  });
+  await once(ws, "open");
+  const messages = [];
+  ws.on("message", (data, isBinary) => {
+    if (!isBinary) messages.push(JSON.parse(data.toString()));
+  });
+
+  ws.send(JSON.stringify({ type: "hello", version: 1, transport: "websocket" }));
+  await waitFor(() => messages.some((m) => m.type === "hello"));
+  ws.send(JSON.stringify({ type: "listen", state: "start" }));
+
+  const encoder = createUplinkEncoder();
+  const speech = pcm16(Array.from({ length: 9600 }, (_, i) => Math.round(6000 * Math.sin(i / 9))));
+  for (const frame of encoder.frames(speech)) ws.send(frame, { binary: true });
+
+  // Never send listen/stop: silence alone must end the utterance.
+  const quiet = pcm16(new Array(16000).fill(0));
+  for (const frame of encoder.frames(quiet)) ws.send(frame, { binary: true });
+
+  await waitFor(() => messages.some((m) => m.type === "stt" && m.text), 20000);
+  await waitFor(() => messages.some((m) => m.type === "tts" && m.state === "stop"), 25000);
+
+  assert.equal(calls.asr, 1, "the VAD should have submitted exactly one utterance");
+  assert.ok(messages.some((m) => m.type === "stt" && m.text.length > 0));
+
+  ws.close();
+});
+
 async function waitForPort(port, timeoutMs = 10000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {

@@ -1,4 +1,5 @@
 import { WebSocketServer } from "ws";
+import { EnergyVad } from "./vad.mjs";
 import {
   ActionFilter,
   SentenceSplitter,
@@ -19,6 +20,7 @@ const CHARM_API = (process.env.CHARM_API_BASE || "").replace(/\/$/, "");
 const INTERNAL_TOKEN = (process.env.CHARM_INTERNAL_TOKEN || "").trim();
 const DEVICE_TOKEN = (process.env.CHARM_DEVICE_TOKEN || "").trim();
 const MAX_UTTERANCE_MS = 60_000;
+const VAD_ENABLED = process.env.CHARM_VAD !== "0";
 
 class CharmsideError extends Error {}
 
@@ -258,6 +260,9 @@ wss.on("connection", (ws, req) => {
     userKey,
     listening: false,
     decoder: null,
+    vad: VAD_ENABLED ? new EnergyVad() : null,
+    vadDelimited: false,
+    busy: false,
     frames: 0,
     spokenChars: 0,
     lastReply: "",
@@ -271,13 +276,34 @@ wss.on("connection", (ws, req) => {
       if (isBinary) {
         if (!session.listening || !session.decoder) return;
         session.frames += 1;
-        if (session.frames * 60 > MAX_UTTERANCE_MS) {
+        const hardLimit = session.frames * 60 > MAX_UTTERANCE_MS;
+
+        const framePcm = session.decoder.push(data);
+
+        if (session.vad && framePcm.length) {
+          const { event, pcm } = session.vad.push(framePcm);
+          if (event === "start") {
+            if (session.busy) {
+              // Do not listen into our own playback.
+              session.vad.reset();
+            } else {
+              log("speech start", deviceId);
+            }
+          } else if (event === "end") {
+            if (!session.busy && pcm && pcm.length) {
+              session.decoder = createUplinkDecoder();
+              session.frames = 0;
+              session.vadDelimited = true;
+              await startTurn(ws, session, pcm);
+            }
+          }
+        }
+
+        if (hardLimit) {
           session.listening = false;
           sendJson(ws, { session_id: session.id, type: "stt", text: "" });
           await abortSpeaking(ws, session);
-          return;
         }
-        session.decoder.push(data);
         return;
       }
 
@@ -296,6 +322,8 @@ wss.on("connection", (ws, req) => {
         session.listening = true;
         session.aborted = false;
         session.decoder = createUplinkDecoder();
+        session.vad?.reset();
+        session.vadDelimited = false;
         session.frames = 0;
         return;
       }
@@ -308,6 +336,7 @@ wss.on("connection", (ws, req) => {
       if (msg.type === "abort") {
         session.listening = false;
         session.decoder = null;
+        session.vad?.reset();
         await abortSpeaking(ws, session);
         return;
       }
@@ -333,29 +362,46 @@ async function finishTurn(ws, session) {
   session.listening = false;
   const pcm = session.decoder.finish();
   session.decoder = null;
+  session.vad?.reset();
   if (pcm.length < 16000) {
+    // The VAD already answered this utterance; the device's "stop" is just bookkeeping.
+    if (session.vadDelimited) {
+      session.vadDelimited = false;
+      return;
+    }
     sendJson(ws, { session_id: session.id, type: "stt", text: "" });
     return;
   }
+  session.vadDelimited = false;
+  await startTurn(ws, session, pcm);
+}
 
-  let transcript = "";
+/** One utterance, however it was delimited (button release or VAD). */
+async function startTurn(ws, session, pcm) {
+  if (session.busy) return;
+  session.busy = true;
   try {
-    transcript = await transcribe(pcmToWav(pcm, 16000));
-  } catch (e) {
-    log("asr", e.message);
+    let transcript = "";
+    try {
+      transcript = await transcribe(pcmToWav(pcm, 16000));
+    } catch (e) {
+      log("asr", e.message);
+    }
+    if (!transcript) {
+      sendJson(ws, { session_id: session.id, type: "stt", text: "" });
+      await speakChunks(ws, session, ["我没听清，再说一遍好吗？"]);
+      return;
+    }
+
+    sendJson(ws, { session_id: session.id, type: "stt", text: transcript });
+
+    const intent = matchApprovalIntent(transcript);
+    if (intent && (await handleConfirmation(ws, session, intent))) return;
+
+    await handleTurn(ws, session, session.userKey, transcript);
+  } finally {
+    session.busy = false;
   }
-  if (!transcript) {
-    sendJson(ws, { session_id: session.id, type: "stt", text: "" });
-    await speakChunks(ws, session, ["我没听清，再说一遍好吗？"]);
-    return;
-  }
-
-  sendJson(ws, { session_id: session.id, type: "stt", text: transcript });
-
-  const intent = matchApprovalIntent(transcript);
-  if (intent && (await handleConfirmation(ws, session, intent))) return;
-
-  await handleTurn(ws, session, session.userKey, transcript);
 }
 
 const AFFIRM = /^(确认一下|确认|同意|好的|好|可以|行|允许|批准|yes|ok)[。！!，,\s]*$/i;
