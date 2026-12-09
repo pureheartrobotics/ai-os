@@ -9,7 +9,7 @@ import {
   takeWrite,
 } from "../../lib/agent.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
-import { claimDueReminders } from "../../lib/reminders.mjs";
+import { cancelReminder, claimDueReminders, completeReminder } from "../../lib/reminders.mjs";
 
 const INTERNAL_TOKEN = (process.env.CHARM_INTERNAL_TOKEN || "").trim();
 
@@ -100,6 +100,35 @@ export default async function handler(req, res) {
         const userKey = requireUserKey(body.user_key);
         const due = await claimDueReminders(userKey);
         sendJson(res, 200, { due });
+        return;
+      }
+
+      if (action === "complete_reminder") {
+        // Closes the loop: the gateway asks "做完了吗" and marks it done here.
+        // Only an already-announced one-off reminder can be completed, so a
+        // stray "好了" cannot retire a future reminder or end a repeating one.
+        const userKey = requireUserKey(body.user_key);
+        const id = String(body.id || "");
+        if (!/^rem_[a-f0-9]{10}$/.test(id)) {
+          sendJson(res, 400, { detail: "invalid reminder id" });
+          return;
+        }
+        const completed = await completeReminder(userKey, id);
+        sendJson(res, 200, { ok: true, completed });
+        return;
+      }
+
+      if (action === "cancel_reminder") {
+        // "别再提醒我了" ends the series, unlike "做完了" which only settles
+        // one occurrence.
+        const userKey = requireUserKey(body.user_key);
+        const id = String(body.id || "");
+        if (!/^rem_[a-f0-9]{10}$/.test(id)) {
+          sendJson(res, 400, { detail: "invalid reminder id" });
+          return;
+        }
+        const cancelled = await cancelReminder(userKey, id);
+        sendJson(res, 200, { ok: true, cancelled });
         return;
       }
     }

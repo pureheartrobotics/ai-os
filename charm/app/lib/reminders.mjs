@@ -195,6 +195,9 @@ export async function claimDueReminders(userKey, { now = new Date(), limit = 5, 
     // must use exactly the value we read.
     const currentIso = toIsoString(row.dueAt);
     if (!currentIso) continue;
+    // The caller needs to know whether this is a series: "做完了" must never
+    // cancel a repeating reminder, only acknowledge this occurrence.
+    const repeatLabel = describeRecurrence(rule);
 
     if (!rule) {
       const stamped = await sql(
@@ -206,7 +209,7 @@ export async function claimDueReminders(userKey, { now = new Date(), limit = 5, 
          returning id, text, when_text as "whenText", due_at as "dueAt"`,
         [userKey, row.id, currentIso]
       );
-      if (stamped.length) claimed.push(stamped[0]);
+      if (stamped.length) claimed.push({ ...stamped[0], repeatLabel: "" });
       continue;
     }
 
@@ -235,7 +238,12 @@ export async function claimDueReminders(userKey, { now = new Date(), limit = 5, 
     );
     // Announce this occurrence, but the row keeps its next due time.
     if (advanced.length) {
-      claimed.push({ ...advanced[0], dueAt: currentIso, nextDueAt: next });
+      claimed.push({
+        ...advanced[0],
+        dueAt: currentIso,
+        nextDueAt: next,
+        repeatLabel,
+      });
     }
   }
   return claimed;
@@ -273,7 +281,36 @@ export async function listUntimedReminders(userKey, { limit = 20 } = {}) {
   );
 }
 
+/**
+ * Mark a reminder as done.
+ *
+ * Two guards, both deliberate:
+ *   - `notified_at is not null` means only a reminder that was actually read out
+ *     can be closed, so a stray "好了" cannot retire something for next week.
+ *   - A repeating reminder has `notified_at = null` after it advances, so this
+ *     update cannot match it: "做完了" acknowledges one occurrence, it does not
+ *     cancel the series. The gateway checks the same thing before asking; this
+ *     is the database-level backstop.
+ */
 export async function completeReminder(userKey, id) {
+  const rows = await sql(
+    `update charm_reminders set done = true, notified_at = coalesce(notified_at, now())
+     where id = $2 and user_key = $1 and done = false
+       and notified_at is not null
+     returning id`,
+    [userKey, String(id || "")]
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Stop a reminder for good, including a repeating one.
+ *
+ * Separate from [completeReminder] on purpose: "做完了" means "this occurrence is
+ * handled" and must not end a series, while "别再提醒我了" means "end it". Mixing
+ * the two is how a user loses a reminder they still wanted.
+ */
+export async function cancelReminder(userKey, id) {
   const rows = await sql(
     `update charm_reminders set done = true
      where id = $2 and user_key = $1 and done = false

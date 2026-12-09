@@ -575,22 +575,200 @@ test("a due reminder is spoken without the user asking", async (t) => {
   });
 
   ws.send(JSON.stringify({ type: "hello", version: 1, transport: "websocket" }));
-  await waitFor(() => messages.some((m) => m.type === "tts" && m.state === "sentence_start"), 15000);
+  await waitFor(
+    () =>
+      messages.filter((m) => m.type === "tts" && m.state === "sentence_start").length >= 2,
+    15000
+  );
 
-  const sentence = messages.find((m) => m.type === "tts" && m.state === "sentence_start");
-  assert.match(sentence.text, /提醒你：取快递/);
-
-  // Exactly one subtitle: sending sentence_start twice would make the device
-  // show it twice and hint at double synthesis.
   const spoken = messages.filter((m) => m.type === "tts" && m.state === "sentence_start");
-  assert.equal(spoken.length, 1, `expected one subtitle, got ${spoken.length}`);
+  assert.match(spoken[0].text, /提醒你：取快递/);
+  // Then one light invitation, so "做完了" has something to answer.
+  assert.equal(spoken.length, 2, `expected reminder + invite, got ${spoken.length}`);
+  assert.match(spoken[1].text, /做完跟我说一声/);
 
   // Playback is paced in real time, so the stop arrives after the audio.
   await waitFor(() => messages.some((m) => m.type === "tts" && m.state === "stop"), 15000);
 
   assert.ok(audioFrames > 0, "the reminder must actually be spoken");
-  assert.equal(ttsCalls, 1, "one sentence, one synthesis");
+  assert.equal(ttsCalls, 2, "reminder and invite are each synthesised once");
   assert.ok(claimed >= 1);
+
+  ws.close();
+});
+
+test("saying 做完了 closes the reminder that was just read out", async (t) => {
+  const mockPort = MOCK_PORT + 20;
+  const gwPort = GATEWAY_PORT + 20;
+  const completed = [];
+  let claimedOnce = false;
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, `http://127.0.0.1:${mockPort}`);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bodyText = Buffer.concat(chunks).toString("utf8");
+    const json = (payload) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(payload));
+    };
+
+    if (url.pathname === "/v1/tools/asr") return json({ text: "做完了" });
+    if (url.pathname === "/v1/tools/tts") {
+      res.writeHead(200);
+      res.end(mockTtsTone({ ms: 150 }));
+      return;
+    }
+    if (url.pathname === "/api/internal/voice") {
+      const action = url.searchParams.get("action");
+      if (action === "claim_reminders") {
+        if (claimedOnce) return json({ due: [] });
+        claimedOnce = true;
+        return json({
+          due: [{ id: "rem_abcdef0123", text: "取快递", repeatLabel: "" }],
+        });
+      }
+      if (action === "complete_reminder") {
+        completed.push(JSON.parse(bodyText || "{}"));
+        return json({ ok: true, completed: true });
+      }
+      return json({ pending: [] });
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.listen(mockPort);
+  await once(server, "listening");
+
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({
+      PORT: String(gwPort),
+      DEEPSEEK_BASE_URL: `http://127.0.0.1:${mockPort}`,
+      CHARM_API_BASE: `http://127.0.0.1:${mockPort}`,
+      CHARM_REMINDER_POLL_MS: "200",
+    }),
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    server.close();
+  });
+  await waitForPort(gwPort);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${gwPort}/xiaozhi/v1/`, {
+    headers: { Authorization: "Bearer device-token", "Device-Id": "aa:bb:cc:dd:ee:30" },
+  });
+  await once(ws, "open");
+  const messages = [];
+  ws.on("message", (data, isBinary) => {
+    if (!isBinary) messages.push(JSON.parse(data.toString()));
+  });
+
+  ws.send(JSON.stringify({ type: "hello", version: 1, transport: "websocket" }));
+  await waitFor(() => messages.some((m) => m.state === "sentence_start"), 15000);
+
+  // Now answer it.
+  ws.send(JSON.stringify({ type: "listen", state: "start" }));
+  const encoder = createUplinkEncoder();
+  const speech = pcm16(Array.from({ length: 9600 }, (_, i) => Math.round(6000 * Math.sin(i / 9))));
+  for (const frame of encoder.frames(speech)) ws.send(frame, { binary: true });
+  ws.send(JSON.stringify({ type: "listen", state: "stop" }));
+
+  await waitFor(() => completed.length > 0, 20000);
+  assert.equal(completed[0].id, "rem_abcdef0123");
+
+  await waitFor(
+    () => messages.some((m) => m.state === "sentence_start" && /记下了/.test(m.text)),
+    15000
+  );
+
+  ws.close();
+});
+
+test("做完了 never cancels a repeating reminder", async (t) => {
+  const mockPort = MOCK_PORT + 22;
+  const gwPort = GATEWAY_PORT + 22;
+  let completedCalls = 0;
+  let claimedOnce = false;
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, `http://127.0.0.1:${mockPort}`);
+    for await (const _ of req) {
+      /* drain */
+    }
+    const json = (payload) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(payload));
+    };
+
+    if (url.pathname === "/v1/tools/asr") return json({ text: "做完了" });
+    if (url.pathname === "/v1/tools/tts") {
+      res.writeHead(200);
+      res.end(mockTtsTone({ ms: 150 }));
+      return;
+    }
+    if (url.pathname === "/api/internal/voice") {
+      const action = url.searchParams.get("action");
+      if (action === "claim_reminders") {
+        if (claimedOnce) return json({ due: [] });
+        claimedOnce = true;
+        // A repeating reminder: repeatLabel is present.
+        return json({ due: [{ id: "rem_beef123456", text: "吃药", repeatLabel: "每天" }] });
+      }
+      if (action === "complete_reminder") {
+        completedCalls += 1;
+        return json({ ok: true, completed: true });
+      }
+      return json({ pending: [] });
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.listen(mockPort);
+  await once(server, "listening");
+
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({
+      PORT: String(gwPort),
+      DEEPSEEK_BASE_URL: `http://127.0.0.1:${mockPort}`,
+      CHARM_API_BASE: `http://127.0.0.1:${mockPort}`,
+      CHARM_REMINDER_POLL_MS: "200",
+    }),
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    server.close();
+  });
+  await waitForPort(gwPort);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${gwPort}/xiaozhi/v1/`, {
+    headers: { Authorization: "Bearer device-token", "Device-Id": "aa:bb:cc:dd:ee:32" },
+  });
+  await once(ws, "open");
+  const messages = [];
+  ws.on("message", (data, isBinary) => {
+    if (!isBinary) messages.push(JSON.parse(data.toString()));
+  });
+
+  ws.send(JSON.stringify({ type: "hello", version: 1, transport: "websocket" }));
+  await waitFor(() => messages.some((m) => m.state === "sentence_start"), 15000);
+
+  ws.send(JSON.stringify({ type: "listen", state: "start" }));
+  const encoder = createUplinkEncoder();
+  const speech = pcm16(Array.from({ length: 9600 }, (_, i) => Math.round(6000 * Math.sin(i / 9))));
+  for (const frame of encoder.frames(speech)) ws.send(frame, { binary: true });
+  ws.send(JSON.stringify({ type: "listen", state: "stop" }));
+
+  await waitFor(
+    () => messages.some((m) => m.state === "sentence_start" && /下次还会提醒/.test(m.text)),
+    20000
+  );
+  assert.equal(
+    completedCalls,
+    0,
+    "a repeating reminder must not be marked done, or the series would stop"
+  );
 
   ws.close();
 });

@@ -1,6 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AudioPacer, confirmationLine, isEcho, normalizeSpeech, rememberSpoken } from "../src/speech.mjs";
+import {
+  AudioPacer,
+  completionReply,
+  confirmationLine,
+  followUpPrompt,
+  isEcho,
+  matchCompletionIntent,
+  normalizeSpeech,
+  rememberSpoken,
+} from "../src/speech.mjs";
 
 test("pacer holds the speaking window for the audio length plus tail", async () => {
   const sent = [];
@@ -52,6 +61,41 @@ test("isEcho keeps genuinely different user speech", () => {
 test("isEcho drops a short sentence of ours that comes back verbatim", () => {
   const list = ["好，记下了。"];
   assert.equal(isEcho("好记下了", list), true);
+});
+
+test("completion answers are recognised narrowly", () => {
+  for (const text of ["做完了", "好了。", "搞定了", "done", "已经做完了"]) {
+    assert.equal(matchCompletionIntent(text), "done", text);
+  }
+  for (const text of ["还没", "还没做完", "没做完", "先不用"]) {
+    assert.equal(matchCompletionIntent(text), "not-done", text);
+  }
+  // "不用了 / 算了" ask us to stop, which is a different act from "not done yet".
+  for (const text of ["不用了", "算了", "别再提醒了", "取消"]) {
+    assert.equal(matchCompletionIntent(text), "cancel", text);
+  }
+  // Anything else must not be mistaken for an answer to the reminder.
+  for (const text of ["帮我订个座位", "明天天气怎么样", "", "好"]) {
+    assert.equal(matchCompletionIntent(text), null, text);
+  }
+});
+
+test("the follow-up invites an answer instead of demanding one", () => {
+  const line = followUpPrompt("取快递");
+  assert.match(line, /做完跟我说一声/);
+  assert.match(line, /取快递/);
+  // A long reminder is shortened so the sentence stays speakable.
+  const long = followUpPrompt("把季度汇报的最后一版发给张总和王总还有李总");
+  assert.ok(long.length < 40, `too long: ${long}`);
+  assert.equal(followUpPrompt(""), "");
+});
+
+test("completion replies differ for one-off and repeating reminders", () => {
+  assert.equal(completionReply("done"), "好，这次记下了。");
+  assert.match(completionReply("done", { repeatLabel: "每天" }), /下次还会提醒你/);
+  assert.equal(completionReply("not-done"), "好，那我先留着。");
+  assert.match(completionReply("cancel", { repeatLabel: "每天" }), /以后不再提醒/);
+  assert.equal(completionReply(null), "");
 });
 
 test("confirmation lines distinguish the three outcomes", () => {

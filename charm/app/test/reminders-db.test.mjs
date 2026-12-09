@@ -15,8 +15,14 @@ const dir = await mkdtemp(path.join(tmpdir(), "charm-rem-"));
 process.env.CHARM_PGLITE_DIR = dir;
 
 const { sql } = await import("../lib/db.mjs");
-const { addReminder, claimDueReminders, completeReminder, listUpcomingReminders, listUntimedReminders } =
-  await import("../lib/reminders.mjs");
+const {
+  addReminder,
+  cancelReminder,
+  claimDueReminders,
+  completeReminder,
+  listUntimedReminders,
+  listUpcomingReminders,
+} = await import("../lib/reminders.mjs");
 
 const KEY = "prod_reminder_test";
 
@@ -80,11 +86,24 @@ test("addReminder computes a due time from an explicit date", async () => {
 test("a completed reminder is not claimed", async () => {
   const past = new Date(Date.now() - 30_000).toISOString();
   await insertReminder("rem_done00001", "已经做过", "2026-12-09 20:00", past);
+
+  // Only an announced reminder can be completed: claim it first.
+  const claimed = await claimDueReminders(KEY);
+  assert.ok(claimed.find((r) => r.id === "rem_done00001"), "it should be announced once");
+
   assert.equal(await completeReminder(KEY, "rem_done00001"), true);
   assert.equal(await completeReminder(KEY, "rem_done00001"), false, "completing twice is a no-op");
 
   const due = await claimDueReminders(KEY);
   assert.equal(due.find((r) => r.id === "rem_done00001"), undefined);
+});
+
+test("a reminder that was never announced cannot be completed", async () => {
+  const future = new Date(Date.now() + 6 * 3600_000).toISOString();
+  await insertReminder("rem_notann0001", "下周的事", "2030-01-01 09:00", future);
+
+  // A stray "好了" must not retire something scheduled for later.
+  assert.equal(await completeReminder(KEY, "rem_notann0001"), false);
 });
 
 test("upcoming skips what was already announced", async () => {
@@ -181,10 +200,14 @@ test("a repeating reminder keeps its time of day across occurrences", async () =
   assert.ok([1, 2, 3, 4, 5].includes(nextLocal.getUTCDay()));
 });
 
-test("completing a repeating reminder stops it", async () => {
+test("cancelling a repeating reminder stops the series", async () => {
   const now = new Date("2026-12-09T00:00:00.000Z");
   const created = await addReminder(KEY, { text: "遛狗", when: "每天八点", now });
-  assert.equal(await completeReminder(KEY, created.id), true);
+
+  // "做完了" must not end the series, so a repeating reminder cannot be
+  // completed — only cancelled.
+  assert.equal(await completeReminder(KEY, created.id), false);
+  assert.equal(await cancelReminder(KEY, created.id), true);
 
   const later = await claimDueReminders(KEY, { now: new Date("2026-12-12T00:00:30.000Z") });
   assert.equal(later.find((r) => r.id === created.id), undefined);

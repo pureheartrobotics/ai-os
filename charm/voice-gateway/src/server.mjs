@@ -2,7 +2,15 @@ import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { EnergyVad } from "./vad.mjs";
 import { createEchoCanceller } from "./aec.mjs";
-import { AudioPacer, confirmationLine, isEcho, rememberSpoken } from "./speech.mjs";
+import {
+  AudioPacer,
+  completionReply,
+  confirmationLine,
+  followUpPrompt,
+  isEcho,
+  matchCompletionIntent,
+  rememberSpoken,
+} from "./speech.mjs";
 import { runPreflight } from "./preflight.mjs";
 import {
   ActionFilter,
@@ -326,6 +334,8 @@ wss.on("connection", (ws, req) => {
     frames: 0,
     aborted: false,
     echoDropped: 0,
+    // The reminder we last read out, so "做完了" has something to close.
+    openReminder: null,
   };
 
   log("connected", deviceId, "->", userKey);
@@ -485,8 +495,25 @@ async function announceDueReminders(ws, session) {
       if (session.abortGen !== gen) break;
       // speakChunks sends sentence_start itself; sending it here too would
       // duplicate the subtitle and synthesise the audio twice.
-      await speakChunks(ws, session, [`提醒你：${String(reminder.text || "").slice(0, 120)}`]);
+      const line = `提醒你：${String(reminder.text || "").slice(0, 120)}`;
+      await speakChunks(ws, session, [line]);
       log("announced reminder", reminder.id);
+
+      // Keep it open so "好了 / 做完了" can close it. Only the most recent one is
+      // remembered: a stack of pending questions is worse than one.
+      session.openReminder = {
+        id: reminder.id,
+        text: String(reminder.text || ""),
+        repeatLabel: reminder.repeatLabel || "",
+        at: Date.now(),
+      };
+    }
+
+    // A single light invitation, not a question: at the moment it rings the
+    // answer is almost always "还没".
+    const last = due[due.length - 1];
+    if (session.abortGen === gen && last) {
+      await speakChunks(ws, session, [followUpPrompt(last.text)]);
     }
   } finally {
     if (session.abortGen === gen) {
@@ -574,6 +601,10 @@ async function startTurn(ws, session, pcm) {
 
     sendJson(ws, { session_id: session.id, type: "stt", text: transcript });
 
+    // Close the reminder loop first: "做完了" answers the reminder we just read,
+    // not a pending write, and those two must never be confused.
+    if (await handleCompletion(ws, session, transcript)) return;
+
     const intent = matchApprovalIntent(transcript);
     if (intent && (await handleConfirmation(ws, session, intent))) return;
 
@@ -581,6 +612,64 @@ async function startTurn(ws, session, pcm) {
   } finally {
     session.busy = false;
   }
+}
+
+/** How long a reminder stays open for "做完了". */
+const OPEN_REMINDER_TTL_MS = 30 * 60 * 1000;
+
+/**
+ * Handle an answer to the reminder we just announced.
+ * @returns true when the utterance was consumed here.
+ */
+async function handleCompletion(ws, session, transcript) {
+  const open = session.openReminder;
+  if (!open) return false;
+  if (Date.now() - open.at > OPEN_REMINDER_TTL_MS) {
+    session.openReminder = null;
+    return false;
+  }
+
+  const intent = matchCompletionIntent(transcript);
+  if (!intent) return false;
+
+  if (intent === "done") {
+    if (open.repeatLabel) {
+      // A repeating reminder is already scheduled for its next occurrence.
+      // Marking it done would silently cancel the whole series, so only this
+      // occurrence is acknowledged.
+      session.openReminder = null;
+    } else {
+      const result = await charmApi("complete_reminder", {
+        method: "POST",
+        body: { user_key: session.userKey, id: open.id },
+      }).catch((e) => {
+        log("complete_reminder", e.message);
+        return { ok: false };
+      });
+      // Only clear it if the server actually closed it.
+      if (result?.completed) session.openReminder = null;
+    }
+  } else if (intent === "cancel") {
+    // "不用了" ends the series, repeating or not.
+    const result = await charmApi("cancel_reminder", {
+      method: "POST",
+      body: { user_key: session.userKey, id: open.id },
+    }).catch((e) => {
+      log("cancel_reminder", e.message);
+      return { ok: false };
+    });
+    if (result?.cancelled) session.openReminder = null;
+  } else {
+    // "还没" leaves it open, so the user can still close it later.
+    session.openReminder = { ...open, at: Date.now() };
+  }
+
+  sendJson(ws, { session_id: session.id, type: "tts", state: "start" });
+  await speakChunks(ws, session, [
+    completionReply(intent, { repeatLabel: open.repeatLabel }),
+  ]);
+  sendJson(ws, { session_id: session.id, type: "tts", state: "stop" });
+  return true;
 }
 
 const AFFIRM = /^(确认一下|确认|同意|好的|好|可以|行|允许|批准|yes|ok)[。！!，,\s]*$/i;

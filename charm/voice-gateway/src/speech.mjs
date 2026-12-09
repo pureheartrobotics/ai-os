@@ -99,6 +99,51 @@ export function rememberSpoken(list, sentence, { keep = 8, ttlMs = 90_000, now =
 }
 
 /**
+ * Did the user answer the "did you finish that reminder?" question?
+ *
+ * Kept narrow on purpose: a false "done" would quietly retire a reminder the
+ * user still needs, so only clear, direct answers count.
+ */
+const DONE_ANSWERS =
+  /^(做完了|做完了吗|完成了|好了|搞定了|办了|弄好了|已经做完了|已经好了|done|finished)[。！!，,\s]*$/i;
+const NOT_DONE_ANSWERS =
+  /^(还没|还没有|还没做完|还没做|还没弄|没做完|没做完呢|没呢|没弄完|先不用|not yet)[。！!，,\s]*$/i;
+const CANCEL_ANSWERS =
+  /^(不用了|不用提醒了|别再提醒|别再提醒了|别提醒了|取消|取消这个提醒|取消提醒|算了|以后不用了|stop reminding|cancel)[。！!，,\s]*$/i;
+
+export function matchCompletionIntent(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return null;
+  // Cancel is checked first: "不用了" is a request to stop, not "not done yet".
+  if (CANCEL_ANSWERS.test(trimmed)) return "cancel";
+  if (DONE_ANSWERS.test(trimmed)) return "done";
+  if (NOT_DONE_ANSWERS.test(trimmed)) return "not-done";
+  return null;
+}
+
+/**
+ * Invite the user to close the loop, without asking a question that is almost
+ * always answered "还没" the instant a reminder fires.
+ */
+export function followUpPrompt(reminderText) {
+  const text = String(reminderText || "").trim();
+  if (!text) return "";
+  return `做完跟我说一声，我就把「${text.length > 16 ? `${text.slice(0, 16)}…` : text}」划掉。`;
+}
+
+/** The reply for a settled reminder. */
+export function completionReply(intent, { repeatLabel = "" } = {}) {
+  if (intent === "done") {
+    return repeatLabel ? "好，这次记下了，下次还会提醒你。" : "好，这次记下了。";
+  }
+  if (intent === "not-done") return "好，那我先留着。";
+  if (intent === "cancel") {
+    return repeatLabel ? "好，以后不再提醒了。" : "好，这条就不留了。";
+  }
+  return "";
+}
+
+/**
  * What to say after a memory/reminder write is approved or denied.
  *
  * Three distinct outcomes need three distinct sentences: a denied write, a
