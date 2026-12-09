@@ -59,15 +59,26 @@ function overlapRatio(a, b) {
 
 /**
  * True when a transcript looks like the assistant hearing itself.
- * Short utterances are never treated as echo: "好的" may be the user.
+ *
+ * - An exact match on a sentence we just said is dropped from 4 characters up
+ *   ("好记下了" is our whole sentence coming back).
+ * - Fuzzy overlap needs 6 characters, so genuine short replies such as
+ *   "好的" or "确认" always reach the model.
  */
-export function isEcho(transcript, recentSpoken, { minChars = 6, threshold = 0.6 } = {}) {
+export function isEcho(
+  transcript,
+  recentSpoken,
+  { minChars = 6, minExactChars = 4, threshold = 0.6 } = {}
+) {
   const heard = normalizeSpeech(transcript);
-  if (heard.length < minChars) return false;
   for (const spoken of recentSpoken) {
     const said = normalizeSpeech(spoken);
     if (!said) continue;
-    if (said === heard) return true;
+    if (said === heard) {
+      if (heard.length >= minExactChars) return true;
+      continue;
+    }
+    if (heard.length < minChars) continue;
     if (said.includes(heard) || heard.includes(said)) {
       if (Math.min(said.length, heard.length) >= minChars) return true;
     }

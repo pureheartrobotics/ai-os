@@ -49,6 +49,11 @@ test("isEcho keeps genuinely different user speech", () => {
   assert.equal(isEcho("帮我看看明天天气怎么样", list), false);
 });
 
+test("isEcho drops a short sentence of ours that comes back verbatim", () => {
+  const list = ["好，记下了。"];
+  assert.equal(isEcho("好记下了", list), true);
+});
+
 test("rememberSpoken keeps a bounded recent window", () => {
   const list = [];
   for (let i = 0; i < 12; i++) rememberSpoken(list, `句子${i}`, { keep: 5, now: 1000 + i });
