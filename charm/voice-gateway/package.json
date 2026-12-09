@@ -1,0 +1,13 @@
+{
+  "name": "charm-voice-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "opusscript": "^0.1.1",
+    "ws": "^8.18.0"
+  }
+}

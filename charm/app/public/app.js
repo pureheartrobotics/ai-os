@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   recording: false,
   busy: false,
+  abortSpeech: false,
   mediaStream: null,
   audioContext: null,
   processor: null,
@@ -159,42 +160,60 @@ async function decideApproval(id, allow) {
   }
 }
 
-function playWavBase64(b64) {
-  if (!b64) return;
-  const bytes = atob(b64);
-  const buf = new Uint8Array(bytes.length);
-  for (let i = 0; i < bytes.length; i++) buf[i] = bytes.charCodeAt(i);
-  playBlob(new Blob([buf], { type: "audio/wav" }));
-}
-
-function playBlob(blob) {
-  const url = URL.createObjectURL(blob);
-  player.src = url;
-  setMood("speaking", "在说");
-  const done = () => {
-    URL.revokeObjectURL(url);
-    setMood("idle", "待命");
-  };
-  player.onended = done;
-  player.onerror = done;
-  player.play().catch(() => done());
-}
-
 async function speak(text) {
   if (!text) return;
-  try {
-    const res = await fetch(`${apiBase()}/v1/me/tts`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-      cache: "no-store",
-    });
-    if (res.status === 204) return;
-    if (!res.ok) return;
-    playBlob(await res.blob());
-  } catch (_) {
-    /* speech is best-effort */
+  const sentences = splitSentences(text);
+  if (!sentences.length) return;
+  state.abortSpeech = false;
+  for (const sentence of sentences) {
+    if (state.abortSpeech) return;
+    try {
+      const res = await fetch(`${apiBase()}/v1/me/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: sentence }),
+        cache: "no-store",
+      });
+      if (res.status === 204) continue;
+      if (!res.ok) continue;
+      await playBlobAndWait(await res.blob());
+    } catch (_) {
+      /* speech is best-effort */
+    }
   }
+  if (!state.abortSpeech) setMood("idle", "待命");
+}
+
+/** Split on sentence punctuation so the first sentence is spoken right away. */
+function splitSentences(text) {
+  const parts = [];
+  let buffer = "";
+  for (const ch of text) {
+    buffer += ch;
+    if ("。！？!?；;\n".includes(ch) && buffer.trim().length >= 2) {
+      parts.push(buffer.trim());
+      buffer = "";
+    }
+  }
+  if (buffer.trim()) parts.push(buffer.trim());
+  return parts.filter(Boolean).slice(0, 8);
+}
+
+function playBlobAndWait(blob) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    player.src = url;
+    setMood("speaking", "在说");
+    const done = () => {
+      URL.revokeObjectURL(url);
+      player.onended = null;
+      player.onerror = null;
+      resolve();
+    };
+    player.onended = done;
+    player.onerror = done;
+    player.play().catch(done);
+  });
 }
 
 async function sendText(text) {
@@ -297,6 +316,13 @@ function writeString(view, offset, str) {
 
 async function startRecording() {
   if (state.recording || state.busy) return;
+  // Barge-in: talking over Charm stops the current playback.
+  state.abortSpeech = true;
+  try {
+    player.pause();
+  } catch (_) {
+    /* ignore */
+  }
   try {
     state.mediaStream = await navigator.mediaDevices.getUserMedia({
       audio: {

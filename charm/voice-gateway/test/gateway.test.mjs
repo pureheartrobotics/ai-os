@@ -1,0 +1,209 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import WebSocket from "ws";
+import { createUplinkEncoder } from "./helpers.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SERVER = path.join(__dirname, "..", "src", "server.mjs");
+const GATEWAY_PORT = 18790;
+const MOCK_PORT = 18791;
+const AUTH_PORT = 18792;
+
+function pcm16(samples) {
+  const buf = Buffer.alloc(samples.length * 2);
+  samples.forEach((v, i) => buf.writeInt16LE(v, i * 2));
+  return buf;
+}
+
+async function readBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function startMockUpstream() {
+  const calls = { chat: 0, tts: [], asr: 0, internal: [] };
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, `http://127.0.0.1:${MOCK_PORT}`);
+
+    if (url.pathname === "/chat/completions") {
+      calls.chat += 1;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      for (const c of ["好的，", "我帮你记一下。", "周五晚上六点。", "[[ACTION:reminders_add|订四人桌|周五晚上]]"]) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: c } }] })}\n\n`);
+      }
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+
+    if (url.pathname === "/v1/tools/tts") {
+      const parsed = JSON.parse((await readBody(req)) || "{}");
+      calls.tts.push({ text: parsed.text, format: parsed.format });
+      const pcm = pcm16(Array.from({ length: 4800 }, (_, i) => Math.round(3000 * Math.sin(i / 15))));
+      res.writeHead(200, { "Content-Type": "audio/pcm" });
+      res.end(pcm);
+      return;
+    }
+
+    if (url.pathname === "/v1/tools/asr") {
+      await readBody(req);
+      calls.asr += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ text: "帮我记一下周五订四人桌" }));
+      return;
+    }
+
+    if (url.pathname === "/api/internal/voice") {
+      const body = await readBody(req);
+      const action = url.searchParams.get("action");
+      calls.internal.push({ action, body });
+      const json = (payload) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      if (action === "context") return json({ profile: "# Profile", memory: "# Memory" });
+      if (action === "usage") return json({ allowed: true });
+      if (action === "actions") return json({ pending_approvals: ["appr_aaaaaaaaaaaa"] });
+      if (action === "pending") return json({ pending: [] });
+      res.writeHead(404);
+      res.end("{}");
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+  return { server, calls };
+}
+
+function gatewayEnv(overrides = {}) {
+  return {
+    ...process.env,
+    DEEPSEEK_API_KEY: "test-key",
+    DEEPSEEK_BASE_URL: `http://127.0.0.1:${MOCK_PORT}`,
+    CHARM_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    CHARM_INTERNAL_TOKEN: "internal-token",
+    CHARM_DEVICE_TOKEN: "device-token",
+    CHARM_DEFAULT_USER_KEY: "prod_testuser",
+    CHARM_VOICE_LOG: "0",
+    ...overrides,
+  };
+}
+
+test("gateway speaks a streamed reply sentence by sentence", async (t) => {
+  const { server, calls } = startMockUpstream();
+  server.listen(MOCK_PORT);
+  await once(server, "listening");
+
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({ PORT: String(GATEWAY_PORT) }),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    server.close();
+  });
+
+  child.stderr.on("data", (d) => process.stderr.write(d));
+  await waitForPort(GATEWAY_PORT);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${GATEWAY_PORT}/xiaozhi/v1/`, {
+    headers: {
+      Authorization: "Bearer device-token",
+      "Protocol-Version": "1",
+      "Device-Id": "aa:bb:cc:dd:ee:ff",
+      "Client-Id": "11111111-2222-3333-4444-555555555555",
+    },
+  });
+  await once(ws, "open");
+
+  const messages = [];
+  const audio = [];
+  ws.on("message", (data, isBinary) => {
+    if (isBinary) audio.push(Buffer.from(data));
+    else messages.push(JSON.parse(data.toString()));
+  });
+
+  ws.send(JSON.stringify({ type: "hello", version: 1, transport: "websocket" }));
+  await waitFor(() => messages.some((m) => m.type === "hello"));
+  const hello = messages.find((m) => m.type === "hello");
+  assert.equal(hello.transport, "websocket");
+  assert.equal(hello.audio_params.sample_rate, 24000);
+
+  ws.send(JSON.stringify({ type: "listen", state: "start", mode: "manual" }));
+  const frames = createUplinkEncoder().frames(
+    pcm16(Array.from({ length: 16000 }, (_, i) => Math.round(5000 * Math.sin(i / 9))))
+  );
+  for (const frame of frames) ws.send(frame, { binary: true });
+  ws.send(JSON.stringify({ type: "listen", state: "stop" }));
+
+  await waitFor(() => messages.some((m) => m.type === "tts" && m.state === "stop"), 25000);
+
+  assert.equal(calls.asr, 1);
+  assert.equal(calls.chat, 1);
+  assert.ok(audio.length > 0, "expected opus audio frames");
+
+  const stt = messages.find((m) => m.type === "stt");
+  assert.ok(stt && stt.text.length > 0);
+
+  const sentences = messages.filter((m) => m.type === "tts" && m.state === "sentence_start");
+  assert.ok(sentences.length >= 2, "reply should be spoken sentence by sentence");
+  assert.ok(!sentences.some((s) => s.text.includes("ACTION")), "actions must never be spoken");
+
+  const actions = calls.internal.find((c) => c.action === "actions");
+  assert.ok(actions, "expected approvals to be queued");
+  assert.match(actions.body, /reminders_add/);
+
+  ws.close();
+});
+
+test("gateway closes a device that presents the wrong token", async (t) => {
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({ PORT: String(AUTH_PORT) }),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => child.kill("SIGKILL"));
+
+  child.stderr.on("data", (d) => process.stderr.write(d));
+  await waitForPort(AUTH_PORT);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${AUTH_PORT}/xiaozhi/v1/`, {
+    headers: { Authorization: "Bearer wrong-token", "Device-Id": "x" },
+  });
+  const [code] = await once(ws, "close");
+  assert.equal(code, 1008);
+});
+
+async function waitForPort(port, timeoutMs = 10000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const ok = await new Promise((resolve) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/xiaozhi/v1/`, {
+        headers: { Authorization: "Bearer device-token" },
+      });
+      socket.on("open", () => {
+        socket.close();
+        resolve(true);
+      });
+      socket.on("error", () => resolve(false));
+    });
+    if (ok) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`gateway did not listen on ${port}`);
+}
+
+async function waitFor(predicate, timeoutMs = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  throw new Error("timeout waiting for condition");
+}

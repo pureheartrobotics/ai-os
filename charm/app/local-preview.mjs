@@ -14,6 +14,7 @@ import memory from "./api/me/memory.js";
 import approvals from "./api/me/approvals/index.js";
 import approvalId from "./api/me/approvals/[id].js";
 import tts from "./api/me/tts.js";
+import internalVoice from "./api/internal/voice.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -64,6 +65,9 @@ function match(method, pathname) {
       return approvalId(req, res);
     };
   }
+  if (pathname === "/api/internal/voice") {
+    return internalVoice;
+  }
   return null;
 }
 
@@ -82,7 +86,11 @@ async function serveStatic(req, res, pathname) {
     res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
     res.end(data);
   } catch {
-    // SPA-ish fallback for unknown paths that aren't API
+    if (pathname.startsWith("/api/") || pathname.startsWith("/v1/")) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "not found" }));
+      return;
+    }
     try {
       const data = await readFile(path.join(PUBLIC, "index.html"));
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });

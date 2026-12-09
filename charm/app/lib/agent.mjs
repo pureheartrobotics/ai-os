@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 
 const API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
@@ -135,7 +135,7 @@ export async function putMemory(userKey, memory) {
   );
 }
 
-function systemPrompt(profile, memory) {
+export function systemPrompt(profile, memory) {
   return `你是 Charm，用户的随身个人助手。模型后端是 DeepSeek。
 用简洁、口语化的中文回复，适合语音播报（短句，少用 markdown）。
 
@@ -157,11 +157,11 @@ ${memory}
 const ACTION_RE =
   /\[\[ACTION:(notes_write|reminders_add|memory_append)\|([^\]]*)\]\]/g;
 
-function stripActions(text) {
+export function stripActions(text) {
   return text.replace(ACTION_RE, "").trim();
 }
 
-function parseActions(text) {
+export function parseActions(text) {
   const out = [];
   let m;
   const re = new RegExp(ACTION_RE.source, "g");
@@ -191,7 +191,7 @@ function parseActions(text) {
   return out;
 }
 
-async function enqueueApprovals(userKey, actions) {
+export async function enqueueApprovals(userKey, actions) {
   await sql(
     `delete from charm_approvals
      where user_key = $1
@@ -206,7 +206,7 @@ async function enqueueApprovals(userKey, actions) {
   const room = Math.max(0, MAX_PENDING_APPROVALS - Number(counted[0]?.n || 0));
   const ids = [];
   for (const a of actions.slice(0, room)) {
-    const id = `appr_${crypto.randomUUID().slice(0, 12)}`;
+    const id = `appr_${randomBytes(6).toString("hex")}`;
     const connector =
       a.name === "notes_write"
         ? "notes"
@@ -333,6 +333,10 @@ export async function getMemory(userKey) {
   return { profile: state.profile, memory: state.memory };
 }
 
+export function isValidApprovalId(approvalId) {
+  return /^appr_[a-f0-9]{12}$/.test(String(approvalId || ""));
+}
+
 export async function listPendingApprovals(userKey) {
   const rows = await sql(
     `select id, connector, action, payload, summary, status, created_at
@@ -342,7 +346,8 @@ export async function listPendingApprovals(userKey) {
      limit 50`,
     [userKey]
   );
-  return rows;
+  // Rows written by an older id format cannot be resolved; never surface them.
+  return rows.filter((row) => isValidApprovalId(row.id));
 }
 
 function httpError(message, status) {
@@ -352,7 +357,7 @@ function httpError(message, status) {
 }
 
 export async function resolveApproval(userKey, approvalId, allow) {
-  if (!/^appr_[a-f0-9]{12}$/.test(approvalId)) {
+  if (!isValidApprovalId(approvalId)) {
     throw httpError("invalid approval id", 400);
   }
   const rows = await sql(
@@ -392,7 +397,7 @@ async function applyApproval(userKey, item) {
       `insert into charm_reminders (id, user_key, text, when_text)
        values ($1, $2, $3, $4)`,
       [
-        `rem_${crypto.randomUUID().slice(0, 10)}`,
+        `rem_${randomBytes(5).toString("hex")}`,
         userKey,
         String(payload.text || "").slice(0, 500),
         String(payload.when || "").slice(0, 120),
