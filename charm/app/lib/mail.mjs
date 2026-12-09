@@ -14,6 +14,7 @@
  *      shared by everyone who can open the app.
  */
 import { sql } from "./db.mjs";
+import { fenceUntrusted, neutralizeField } from "./untrusted.mjs";
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 const MAX_MESSAGES = 20;
@@ -241,7 +242,11 @@ export function describeMail(summary, { limit = 5 } = {}) {
   lines.push(`未读 ${summary.unread} 封，共 ${summary.total} 封。`);
   for (const message of summary.messages.slice(0, limit)) {
     const mark = message.seen ? "" : "（未读）";
-    lines.push(`- ${message.from}${mark}：${message.subject}`);
+    // Sender and subject are written by whoever sent the mail, so neither is
+    // trusted: one can claim to be a name, the other can carry instructions.
+    const from = neutralizeField(message.from, { maxLength: 60 }) || "(未知发件人)";
+    const subject = neutralizeField(message.subject, { maxLength: 120 }) || "(无主题)";
+    lines.push(`- ${from}${mark}：${subject}`);
   }
   return lines.join("\n");
 }
@@ -259,7 +264,7 @@ export function mailPromptSection(summary, { limit = 5, includeMessages = false 
   if (!includeMessages) {
     return `未读 ${summary.unread} 封，共 ${summary.total} 封（内容未提供给模型）。`;
   }
-  return describeMail(summary, { limit });
+  return fenceUntrusted("邮件", describeMail(summary, { limit }));
 }
 
 /**

@@ -9,12 +9,13 @@ import { randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { parseCalendar } from "./ics.mjs";
 import { resolveWhen } from "./when.mjs";
+import { fenceUntrusted, neutralizeField } from "./untrusted.mjs";
 import {
-  describeEvent,
   expandEvents,
   fetchFeed,
   localDateString,
   localDayBounds,
+  localTimeString,
   validateFeedUrl,
 } from "./calendar.mjs";
 
@@ -150,6 +151,10 @@ export async function eventsForDay(userKey, { date = new Date(), days = 1, limit
 /**
  * A short calendar section for the system prompt.
  * Returns "" when there is nothing to say, so the prompt stays small.
+ *
+ * Event titles and locations are written by whoever sent the invite, so they are
+ * neutralised field by field and then fenced as data. See `untrusted.mjs` for why
+ * this matters: a title can otherwise carry `[[ACTION:...]]` into the prompt.
  */
 export async function calendarContext(userKey, { date = new Date(), days = 2 } = {}) {
   let data;
@@ -167,11 +172,18 @@ export async function calendarContext(userKey, { date = new Date(), days = 2 } =
     .slice(0, MAX_CONTEXT_LINES)
     .map((event) => {
       const day = localDateString(event.occurrenceStart);
-      return `- ${day} ${describeEvent(event)}`;
+      const when = event.allDay
+        ? "全天"
+        : localTimeString(event.occurrenceStart);
+      const title = neutralizeField(event.summary, { maxLength: 120 }) || "(无标题)";
+      const where = event.location
+        ? `（${neutralizeField(event.location, { maxLength: 80 })}）`
+        : "";
+      return `- ${day} ${when} ${title}${where}`;
     });
 
   return {
-    text: lines.join("\n"),
+    text: fenceUntrusted("日历", lines.join("\n")),
     count: data.events.length,
     hasFeed: data.hasFeed,
     truncated: data.events.length > MAX_CONTEXT_LINES,

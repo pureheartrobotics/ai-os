@@ -11,6 +11,7 @@
  *
  * Both are bounded, so a huge memory file cannot make the first token crawl.
  */
+import { neutralizeField } from "./untrusted.mjs";
 
 const BULLET = /^\s*(?:[-*+]|\d+[.)])\s+/;
 const HEADING = /^\s*#{1,6}\s+/;
@@ -187,9 +188,27 @@ export function selectMemory(
 }
 
 /** Render the memory section of a system prompt. Core first keeps the cache warm. */
+/**
+ * Render the memory section of a system prompt.
+ *
+ * Memory is the user's own writing, but it can be poisoned: a hijacked turn can
+ * append a fact, and a fact that spells `[[ACTION:...]]` would then re-arm on
+ * every reply. So each line is neutralised here rather than trusted because the
+ * user owns it.
+ */
 export function renderMemoryBlocks({ core, relevant }) {
+  const clean = (block) =>
+    String(block || "")
+      .split("\n")
+      .map((line) => line.replace(/^\s*-\s*/, "").trim())
+      .filter(Boolean)
+      .map((line) => `- ${neutralizeField(line, { maxLength: 200 })}`)
+      .join("\n");
+
   const parts = [];
-  if (core) parts.push(core);
-  if (relevant) parts.push(`\n（与本轮相关）\n${relevant}`);
+  const coreText = clean(core);
+  if (coreText) parts.push(coreText);
+  const relevantText = clean(relevant);
+  if (relevantText) parts.push(`（与本轮相关）\n${relevantText}`);
   return parts.join("\n");
 }
