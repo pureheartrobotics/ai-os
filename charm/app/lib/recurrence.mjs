@@ -34,6 +34,35 @@ function smallNumber(text) {
   return null;
 }
 
+/** Map a single weekday character to its day number. */
+const WEEKDAY_CHAR = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
+
+/**
+ * Extract every weekday a phrase names, including the ways people actually
+ * write them:
+ *   每周一、三、五   每周一，三，五   每周一 三 五   每周一三五   周一和周五
+ */
+function collectWeekdays(raw) {
+  const days = new Set();
+
+  // Labelled forms: 周一 / 星期三 / 礼拜五.
+  for (const item of CN_WEEKDAY) {
+    if (item.re.test(raw)) days.add(item.day);
+  }
+
+  // A run of weekday characters immediately after a 周/星期/礼拜 marker:
+  // "每周一三五" or "每周一 三 五" or "每周一、三、五".
+  const runMatch = /(?:周|星期|礼拜)\s*([一二三四五六日天](?:\s*[、,和与]?\s*[一二三四五六日天])*)/.exec(raw);
+  if (runMatch) {
+    for (const ch of runMatch[1]) {
+      const day = WEEKDAY_CHAR[ch];
+      if (day !== undefined) days.add(day);
+    }
+  }
+
+  return [...days].sort((a, b) => a - b);
+}
+
 /**
  * Read a recurrence out of the reminder's time phrase.
  * @returns {{ freq: "daily"|"weekly"|"monthly", interval: number, days?: number[], monthDay?: number } | null}
@@ -60,28 +89,13 @@ export function parseRecurrence(text) {
   // Every N weeks, optionally on several weekdays.
   const weekPattern = /每(?:隔)?\s*([0-9]{1,2}|[一二两三四五六七八九十])?\s*(?:个)?\s*(?:周|星期|礼拜)/.test(raw);
   if (weekPattern) {
-    const days = [];
-    for (const item of CN_WEEKDAY) {
-      if (item.re.test(raw)) days.push(item.day);
-    }
     const nMatch = /每(?:隔)\s*([0-9]{1,2}|[一二两三四五六七八九十])\s*(?:个)?\s*(?:周|星期|礼拜)/.exec(raw);
     const interval = nMatch ? smallNumber(nMatch[1]) : 1;
     if (!interval || interval < 1 || interval > 52) return null;
 
-    // "每周一、三、五" — collect every weekday mentioned.
-    if (days.length) {
-      // Also understand the shorthand "周一、三、五" style digits after a comma.
-      const extra = /[、,和与]\s*([一二三四五六日天])(?![点号月])/g;
-      let m;
-      while ((m = extra.exec(raw))) {
-        const map = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
-        const day = map[m[1]];
-        if (day !== undefined && !days.includes(day)) days.push(day);
-      }
-      return { freq: "weekly", interval, days: days.sort((a, b) => a - b) };
-    }
+    const days = collectWeekdays(raw);
     // "每周" with no weekday: repeat on the same weekday as the first occurrence.
-    return { freq: "weekly", interval, days: null };
+    return { freq: "weekly", interval, days: days.length ? days : null };
   }
 
   // Every month on a given day: 每月 15 号 / 每个月 1 日.

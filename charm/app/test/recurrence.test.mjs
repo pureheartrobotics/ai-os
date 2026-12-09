@@ -41,6 +41,14 @@ test("several weekdays in one phrase are all kept", () => {
   assert.deepEqual(rule.days, [1, 3, 5]);
 });
 
+test("compact weekday lists are understood", () => {
+  // How people actually type it, without separators.
+  assert.deepEqual(parseRecurrence("每周一三五").days, [1, 3, 5]);
+  assert.deepEqual(parseRecurrence("每周一 三 五").days, [1, 3, 5]);
+  assert.deepEqual(parseRecurrence("每周一和周五").days, [1, 5]);
+  assert.deepEqual(parseRecurrence("每周日").days, [0]);
+});
+
 test("a multi-week interval is recognised", () => {
   const rule = parseRecurrence("每隔两周周五");
   assert.equal(rule.freq, "weekly");
