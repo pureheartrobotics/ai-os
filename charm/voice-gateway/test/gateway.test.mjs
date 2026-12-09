@@ -102,10 +102,10 @@ function startMockUpstream() {
 function gatewayEnv(overrides = {}) {
   return {
     ...process.env,
-    DEEPSEEK_API_KEY: "test-key",
+    DEEPSEEK_API_KEY: "sk-test-0123456789abcdef",
     DEEPSEEK_BASE_URL: `http://127.0.0.1:${MOCK_PORT}`,
     CHARM_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
-    CHARM_INTERNAL_TOKEN: "internal-token",
+    CHARM_INTERNAL_TOKEN: "internal-token-0123456789",
     CHARM_DEVICE_TOKEN: "device-token",
     CHARM_DEFAULT_USER_KEY: "prod_testuser",
     CHARM_VOICE_LOG: "0",
@@ -449,6 +449,62 @@ test("the user can talk over Charm and it stops to listen", async (t) => {
 
   ws.close();
 });
+
+test("gateway exposes a health endpoint for container checks", async (t) => {
+  const port = GATEWAY_PORT + 8;
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({ PORT: String(port), CHARM_VOICE_LOG: "0" }),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => child.kill("SIGKILL"));
+
+  child.stderr.on("data", (d) => process.stderr.write(d));
+  await waitForHttp(port, "/health");
+
+  const res = await fetch(`http://127.0.0.1:${port}/health`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.service, "charm-voice-gateway");
+  assert.equal(body.vad, true);
+  assert.equal(body.aec, true);
+  assert.equal(body.has_deepseek_key, true);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+
+  // Unknown paths must not be mistaken for the websocket endpoint.
+  const missing = await fetch(`http://127.0.0.1:${port}/nope`);
+  assert.equal(missing.status, 404);
+});
+
+test("gateway refuses to start when the key is missing", async () => {
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({ PORT: String(GATEWAY_PORT + 9), DEEPSEEK_API_KEY: "" }),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const output = [];
+  child.stdout.on("data", (d) => output.push(d.toString()));
+  child.stderr.on("data", (d) => output.push(d.toString()));
+
+  const [code] = await once(child, "exit");
+  assert.equal(code, 1, "should exit non-zero");
+  assert.match(output.join(""), /DEEPSEEK_API_KEY/);
+});
+
+async function waitForHttp(port, path = "/health", timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (res.ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`no healthy response on ${port}${path}`);
+}
 
 async function waitForPort(port, timeoutMs = 10000) {
   const start = Date.now();

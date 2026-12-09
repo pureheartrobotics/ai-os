@@ -27,7 +27,43 @@ export CHARM_DEFAULT_USER_KEY=prod_xxxxxxxx      # 见下方「设备归属」
 npm start                                        # ws://0.0.0.0:8790/xiaozhi/v1/
 ```
 
+或者用容器（推荐，省掉装 Node）：
+
+```bash
+cd charm/voice-gateway
+cp .env.example .env      # 填好里面的四个必填项
+docker compose up -d --build
+curl http://127.0.0.1:8790/health
+```
+
 小智固件里的 OTA / WebSocket 地址填 `ws://<网关地址>:8790/xiaozhi/v1/`。
+
+## 启动自检
+
+网关启动前会检查配置，**缺关键变量直接退出（exit 1）并在 stderr 写明原因**，
+而不是以「看起来在跑、实际每个设备都被拒」的半死状态启动——后者在口袋设备上最难排查。
+
+```bash
+npm run preflight    # 只检查，不启动
+```
+
+检查项：
+
+| 变量 | 缺失时 | 说明 |
+| --- | --- | --- |
+| `DEEPSEEK_API_KEY` | 退出 | 识别、回答、朗读都要用 |
+| `CHARM_API_BASE` | 退出 | 要带 `http(s)://`，不要带结尾斜杠和路径 |
+| `CHARM_INTERNAL_TOKEN` | 退出 | 至少 16 位，与网页应用同一个值 |
+| `CHARM_DEVICE_TOKEN` | **仅警告** | 不设则任何知道地址的设备都能连；公网务必设置 |
+| `CHARM_DEFAULT_USER_KEY` 或任一 `CHARM_USER_KEY_*` | 退出 | 没有设备归属就没法选记忆库 |
+
+本地调试要绕过自检时：`CHARM_SKIP_PREFLIGHT=1`。
+
+## 运行时行为
+
+- `GET /health` 返回 `{ok, vad, aec, has_deepseek_key, upstream, uptime_s}`，容器健康检查用它
+- `SIGTERM` / `SIGINT` 会先给每个设备发 `1001 going away`，再关闭监听，最后退出码 0
+- 端口默认 `0.0.0.0:8790`（设备要直连；建议放在内网或反向代理后面）
 
 ## 设备归属
 
@@ -148,7 +184,13 @@ export CHARM_AEC=0
 完整「hello → listen → 流式回复 → 逐句播放 → 审批入队」链路、错误口令被拒、
 **不发 `listen/stop` 时 VAD 自动断句**（含噪声不误触发、超长强制收尾、尾静音裁剪）、
 **AEC 抵消自己播放的音频但保留人声**、**说话时插话能立刻打断并接上新问题**、
-以及关掉 AEC 时**自己的话被收回来不会二次回答**。
+关掉 AEC 时**自己的话被收回来不会二次回答**、`/health` 探活与 404、
+**缺配置时拒绝启动**，以及配置自检的 11 种情况。
+
+> 容器相关：`Dockerfile` / `docker-compose.yml` 已按 `npm ci --omit=dev` + 非 root + 健康检查写好，
+> 但**当前开发机没有 Docker，镜像未实际构建验证**。已用等价方式验证：只拷贝镜像里会有的
+> `src/` + `node_modules`（`npm ci --omit=dev` 装出的）就能正常启动、`/health` 返回 200、
+> 健康检查命令退出码 0、`SIGTERM` 干净退出且退出码 0。
 
 ## 已知限制
 

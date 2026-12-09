@@ -1,7 +1,9 @@
+import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { EnergyVad } from "./vad.mjs";
 import { createEchoCanceller } from "./aec.mjs";
 import { AudioPacer, isEcho, rememberSpoken } from "./speech.mjs";
+import { runPreflight } from "./preflight.mjs";
 import {
   ActionFilter,
   SentenceSplitter,
@@ -254,7 +256,29 @@ ${String(profile || "").replace(/\s*$/, "")}
 ${memorySection}`;
 }
 
-const wss = new WebSocketServer({ port: PORT, path: "/xiaozhi/v1/" });
+const httpServer = createServer((req, res) => {
+  if (req.url === "/health" || req.url === "/healthz") {
+    const body = JSON.stringify({
+      ok: true,
+      service: "charm-voice-gateway",
+      vad: VAD_ENABLED,
+      aec: AEC_ENABLED,
+      has_deepseek_key: Boolean(DEEPSEEK_API_KEY),
+      upstream: CHARM_API || null,
+      uptime_s: Math.round(process.uptime()),
+    });
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(body);
+    return;
+  }
+  res.writeHead(404, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ detail: "not found" }));
+});
+
+const wss = new WebSocketServer({ server: httpServer, path: "/xiaozhi/v1/" });
 
 wss.on("connection", (ws, req) => {
   const auth = req.headers.authorization || "";
@@ -517,4 +541,57 @@ async function handleConfirmation(ws, session, decision) {
   }
 }
 
-log(`listening on ws://127.0.0.1:${PORT}/xiaozhi/v1/`);
+// Configuration problems must be visible even with logging turned down: a
+// gateway that dies silently is impossible to debug on a device.
+const preflight = runPreflight({
+  log: (...args) => console.log("[gateway]", ...args),
+});
+if (!preflight.ok) {
+  console.error("[gateway] refusing to start due to configuration above");
+  process.exit(1);
+}
+
+httpServer.listen(PORT, "0.0.0.0", () => {
+  log(`listening on ws://0.0.0.0:${PORT}/xiaozhi/v1/ (health: /health)`);
+});
+
+const shutdown = (signal) => {
+  // stderr is synchronous for files and pipes, so this line survives exit.
+  console.error(`[gateway] received ${signal}, closing`);
+
+  // Stop the conversations first; close callbacks only fire once they are gone.
+  for (const client of wss.clients) {
+    try {
+      client.close(1001, "server shutting down");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  let closed = 0;
+  const done = () => {
+    closed += 1;
+    if (closed >= 2) process.exit(0);
+  };
+
+  try {
+    wss.close(done);
+  } catch {
+    done();
+  }
+  try {
+    httpServer.close(done);
+  } catch {
+    done();
+  }
+
+  // Never hang on a stuck socket; let node exit on its own otherwise so any
+  // buffered output still gets flushed.
+  setTimeout(() => {
+    console.error("[gateway] shutdown timed out, forcing exit");
+    process.exit(0);
+  }, 5000).unref();
+};
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

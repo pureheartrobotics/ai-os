@@ -4,7 +4,10 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test test/*.test.mjs"
+    "preflight": "node src/preflight.mjs",
+    "test": "node --test test/*.test.mjs",
+    "docker:build": "docker build -t charm-voice-gateway:local .",
+    "docker:run": "docker run --rm -p 8790:8790 --env-file .env charm-voice-gateway:local"
   },
   "dependencies": {
     "@ai-ecoverse/wasm-webrtc-audio-processing": "^2.1.0-2",

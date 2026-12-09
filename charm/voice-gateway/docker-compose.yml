@@ -1,0 +1,32 @@
+# Charm 语音网关 · 容器运行
+#
+# 1. 复制 .env.example 为 .env，填好里面的值
+# 2. docker compose up -d --build
+# 3. curl http://127.0.0.1:8790/health
+#
+# 逐设备的归属（CHARM_USER_KEY_<device-id>）无法在 compose 里动态生成键名，
+# 需要时把对应的行直接写进 .env，例如：
+#   CHARM_USER_KEY_aa_bb_cc_dd_ee_ff=prod_living_room
+
+services:
+  voice-gateway:
+    build: .
+    image: charm-voice-gateway:local
+    container_name: charm-voice-gateway
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      # 小智固件要能直连，所以绑在 0.0.0.0；建议放在反向代理或内网后面
+      - "8790:8790"
+    # 网关不落盘，只持有会话状态，所以不需要卷
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
