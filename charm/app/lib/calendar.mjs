@@ -10,80 +10,70 @@
  * never move a real meeting. Writes still go through approval first.
  */
 import { parseCalendar } from "./ics.mjs";
-
+import { safeFetch, validateUrlShape } from "./net-guard.mjs";
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const FEED_TIMEOUT_MS = 12_000;
 const USER_TZ_OFFSET_MINUTES = Number(process.env.CHARM_TZ_OFFSET_MINUTES || 480);
 
-const PRIVATE_HOST = [
-  /^localhost$/i,
-  /^127\./,
-  /^10\./,
-  /^192\.168\./,
-  /^169\.254\./, // link-local, includes cloud metadata
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^0\./,
-  /^\[?::1\]?$/,
-  /^\[?f[cd][0-9a-f]{2}:/i, // unique local IPv6
-  /^\[?fe80:/i,
-  /\.local$/i,
-  /\.internal$/i,
-];
-
 /**
- * A feed URL is fetchable server-side, so it must not be able to reach our own
- * network. Reject anything that is not a public https host.
+ * A feed URL is fetched by the server, so it must be a public https address.
+ *
+ * This is only the cheap, synchronous half of the check: it rejects bad schemes,
+ * credentials, odd ports and literal private addresses. `fetchFeed` additionally
+ * resolves the name and pins the connection, because hostname text alone can be
+ * pointed at an internal address.
  */
 export function validateFeedUrl(raw) {
-  let url;
-  try {
-    url = new URL(String(raw || "").trim());
-  } catch {
-    return { ok: false, reason: "not-a-url" };
-  }
-  if (url.protocol !== "https:") return { ok: false, reason: "https-required" };
-  if (url.username || url.password) return { ok: false, reason: "no-credentials-in-url" };
-  const host = url.hostname;
-  if (PRIVATE_HOST.some((re) => re.test(host))) {
-    return { ok: false, reason: "private-host" };
-  }
-  // A bare hostname like "calendar" resolves inside our network.
-  if (!host.includes(".")) return { ok: false, reason: "private-host" };
-  if (url.port && url.port !== "443") return { ok: false, reason: "non-standard-port" };
-  return { ok: true, url: url.toString() };
+  const shape = validateUrlShape(raw);
+  if (!shape.ok) return { ok: false, reason: shape.reason };
+  return { ok: true, url: shape.url.toString() };
 }
 
-/** Fetch and parse a feed, refusing anything that looks like an internal host. */
-export async function fetchFeed(rawUrl, { fetchImpl = fetch } = {}) {
+/**
+ * Fetch and parse a feed.
+ *
+ * All network safety lives in `safeFetch`: it resolves the host, refuses any
+ * private answer, pins the connection to the address it validated, and follows
+ * redirects only after checking the new target the same way.
+ */
+export async function fetchFeed(rawUrl, { fetchImpl, timeoutMs = FEED_TIMEOUT_MS } = {}) {
   const valid = validateFeedUrl(rawUrl);
   if (!valid.ok) return { ok: false, reason: valid.reason, events: [] };
 
+  // `fetchImpl` is only for tests; it is given the URL after validation so a
+  // test never reaches the network.
+  const response = fetchImpl
+    ? await simulatedFetch(fetchImpl, valid.url, timeoutMs)
+    : await safeFetch(valid.url, { timeoutMs, maxBytes: MAX_FEED_BYTES });
+
+  if (!response.ok) return { ok: false, reason: response.reason, events: [] };
+
+  const text = response.body;
+  if (text.length > MAX_FEED_BYTES) return { ok: false, reason: "feed-too-large", events: [] };
+
+  const parsed = parseCalendar(text);
+  return { ok: true, events: parsed.events, skipped: parsed.skipped, text };
+}
+
+/** Test hook: run an injected fetch, then apply the same post-checks. */
+async function simulatedFetch(fetchImpl, url, timeoutMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FEED_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(valid.url, {
+    const res = await fetchImpl(url, {
       redirect: "follow",
       signal: controller.signal,
       headers: { Accept: "text/calendar, text/plain;q=0.8, */*;q=0.5" },
     });
-    // A redirect could still land somewhere private; check where we ended up.
-    const finalUrl = res.url || valid.url;
-    if (!validateFeedUrl(finalUrl).ok) {
-      return { ok: false, reason: "redirected-to-private-host", events: [] };
-    }
-    if (!res.ok) return { ok: false, reason: `http-${res.status}`, events: [] };
-
+    const finalUrl = res.url || url;
+    const finalCheck = validateFeedUrl(finalUrl);
+    if (!finalCheck.ok) return { ok: false, reason: "redirected-to-private-host" };
+    if (!res.ok) return { ok: false, reason: `http-${res.status}` };
     const length = Number(res.headers.get("content-length") || 0);
-    if (length > MAX_FEED_BYTES) return { ok: false, reason: "feed-too-large", events: [] };
-
-    const text = await res.text();
-    if (text.length > MAX_FEED_BYTES) return { ok: false, reason: "feed-too-large", events: [] };
-
-    const parsed = parseCalendar(text);
-    return { ok: true, events: parsed.events, skipped: parsed.skipped, text };
+    if (length > MAX_FEED_BYTES) return { ok: false, reason: "feed-too-large" };
+    return { ok: true, body: await res.text() };
   } catch (e) {
-    const aborted = e?.name === "AbortError";
-    return { ok: false, reason: aborted ? "timeout" : "fetch-failed", events: [] };
+    return { ok: false, reason: e?.name === "AbortError" ? "timeout" : "fetch-failed" };
   } finally {
     clearTimeout(timer);
   }

@@ -1,15 +1,27 @@
 import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import {
+
+// `workspaceOwnsMail` consults the ownership table, so importing mail.mjs opens a
+// database. Give this test file its own directory: the developer's `.pglite` is
+// single-process, and a test that grabs it would break a running preview server.
+const mailDir = await mkdtemp(path.join(tmpdir(), "charm-mail-"));
+process.env.CHARM_PGLITE_DIR = mailDir;
+
+const {
   cachedSummary,
   clearMailCache,
   describeMail,
   fetchSummary,
   mailConfig,
+  mailConfigFor,
   mailPromptSection,
   resolveImapHost,
   wantsMail,
-} from "../lib/mail.mjs";
+  workspaceOwnsMail,
+} = await import("../lib/mail.mjs");
 
 const ENV = {
   MAIL_IMAP_USER: "someone@gmail.com",
@@ -159,6 +171,93 @@ test("descriptions read naturally for speech", async () => {
   assert.match(text, /未读 1 封/);
   assert.match(text, /张三（未读）：季度汇报/);
   assert.equal(mailPromptSection({ ok: false }), "");
+});
+
+test("only the configured owner may read the mailbox", () => {
+  const env = { ...ENV, CHARM_MAIL_OWNER_EMAIL: "someone@gmail.com" };
+
+  // The owner gets a working config.
+  const owner = mailConfigFor({ email: "someone@gmail.com" }, env);
+  assert.equal(owner.configured, true);
+
+  // Case-insensitive match on the address.
+  assert.equal(mailConfigFor({ email: "Someone@Gmail.com" }, env).configured, true);
+
+  // Everyone else is refused, explicitly, not silently given the same inbox.
+  const other = mailConfigFor({ email: "friend@gmail.com" }, env);
+  assert.equal(other.configured, false);
+  assert.equal(other.reason, "not-owner");
+
+  // A viewer with no email cannot be the owner.
+  assert.equal(mailConfigFor({ email: "" }, env).reason, "not-owner");
+  assert.equal(mailConfigFor({}, env).reason, "not-owner");
+});
+
+test("mail is off for everyone until an owner is named", () => {
+  const result = mailConfigFor({ email: "someone@gmail.com" }, ENV);
+  assert.equal(result.configured, false);
+  assert.equal(result.reason, "owner-not-set");
+});
+
+test("a voice-only deployment can name the owner by workspace key", () => {
+  const env = { ...ENV, CHARM_MAIL_OWNER_USER_KEY: "prod_abc123" };
+
+  // The gateway only knows a user key, never an email.
+  assert.equal(mailConfigFor({ workspaceKey: "prod_abc123" }, env).configured, true);
+  assert.equal(mailConfigFor({ workspaceKey: "prod_other" }, env).reason, "not-owner");
+  assert.equal(mailConfigFor({}, env).reason, "not-owner");
+});
+
+test("workspaceOwnsMail honours the key and the recorded binding", async () => {
+  // The key path needs no database at all.
+  const keyed = { ...ENV, CHARM_MAIL_OWNER_USER_KEY: "prod_abc123" };
+  assert.equal(await workspaceOwnsMail("prod_abc123", keyed), true);
+  assert.equal(await workspaceOwnsMail("prod_other", keyed), false);
+
+  // With no key configured it falls back to the binding, which for an unknown
+  // workspace is absent — so it must not claim ownership by default.
+  assert.equal(await workspaceOwnsMail("prod_unknown_xyz", { ...ENV }), false);
+});
+
+test("the prompt gets only a count unless the operator opts in", () => {
+  const summary = {
+    ok: true,
+    unread: 2,
+    total: 9,
+    messages: [
+      { from: "张三", subject: "季度汇报", seen: false },
+      { from: "李四", subject: "发票", seen: false },
+    ],
+  };
+
+  const counted = mailPromptSection(summary);
+  assert.match(counted, /未读 2 封/);
+  assert.ok(!counted.includes("张三"), "sender names must not reach the model by default");
+  assert.ok(!counted.includes("季度汇报"), "subjects must not reach the model by default");
+
+  const shared = mailPromptSection(summary, { includeMessages: true });
+  assert.match(shared, /张三/);
+  assert.match(shared, /季度汇报/);
+});
+
+test("the envelope cache is keyed per owner", async () => {
+  clearMailCache();
+  const client = fakeClient({
+    messages: [{ envelope: { from: [{ name: "A" }], subject: "s" }, flags: new Set(["\\Seen"]) }],
+  });
+  let calls = 0;
+  const factory = async () => {
+    calls += 1;
+    return client;
+  };
+
+  const base = mailConfig(ENV);
+  const alice = { ...base, ownerEmail: "alice@example.com" };
+  const bob = { ...base, ownerEmail: "bob@example.com" };
+
+  await cachedSummary(alice, { clientFactory: factory, now: 1000 });
+  await cachedSummary(bob, { clientFactory: factory, now: 1000 });
+  assert.equal(calls, 2, "two owners must not share one cache entry");
 });
 
 test("the mail module contains no way to send or modify mail", async () => {

@@ -1,14 +1,19 @@
 /**
  * Mail, read-only.
  *
- * Three deliberate limits:
+ * Deliberate limits, in order of importance:
  *   1. Nothing in this file can send mail. There is no SMTP, no APPEND, no STORE,
  *      no EXPUNGE — only a read-only mailbox lock and FETCH of envelopes.
- *   2. We never pull message bodies. A subject line is all the model needs to
- *      answer "do I have anything from X", and body text is the user's content.
- *   3. Credentials come from the environment, never from the database, so a
+ *   2. We never pull message bodies. Bodies are the user's content and nothing
+ *      spoken needs them.
+ *   3. Senders and subjects reach the model only when the operator opts in with
+ *      MAIL_ALLOW_MODEL=1; otherwise the assistant is told just the counts.
+ *   4. Credentials come from the environment, never from the database, so a
  *      request cannot write someone's password into our storage.
+ *   5. The mailbox is a single account, so it is bound to one owner rather than
+ *      shared by everyone who can open the app.
  */
+import { sql } from "./db.mjs";
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 const MAX_MESSAGES = 20;
@@ -41,7 +46,57 @@ export function mailConfig(env = process.env) {
   const host = resolveImapHost(user, env);
   if (!user || !pass) return { configured: false, reason: "missing-credentials" };
   if (!host) return { configured: false, reason: "unknown-provider" };
-  return { configured: true, user, pass, host, port: Number(env.MAIL_IMAP_PORT || 993) };
+  return {
+    configured: true,
+    user,
+    pass,
+    host,
+    port: Number(env.MAIL_IMAP_PORT || 993),
+    // The mailbox belongs to exactly one person; see mailConfigFor().
+    ownerEmail: String(env.CHARM_MAIL_OWNER_EMAIL || "").trim().toLowerCase(),
+    // Alternative for voice-only use: name the workspace directly, since the
+    // gateway never sees an email address.
+    ownerKey: String(env.CHARM_MAIL_OWNER_USER_KEY || "").trim(),
+    // Sending mail headers to a third-party model is opt-in, never assumed.
+    allowModel: String(env.MAIL_ALLOW_MODEL || "") === "1",
+  };
+}
+
+/**
+ * The mailbox configuration, but only for the person it belongs to.
+ *
+ * One mailbox is configured per deployment (it comes from environment
+ * variables), so without this every invited viewer would read the same inbox.
+ * The owner is named explicitly by `CHARM_MAIL_OWNER_EMAIL`; when that is unset
+ * mail is off for everyone, which is the safe default rather than a shared inbox.
+ *
+ * @returns {{ configured: boolean, reason?: string, ... }}
+ */
+export function mailConfigFor(identity, env = process.env) {
+  const config = mailConfig(env);
+  if (!config.configured) return config;
+
+  const email = String(identity?.email || "").trim().toLowerCase();
+  if (config.ownerEmail && email && email === config.ownerEmail) return config;
+  // A workspace named by key is also the owner (voice-only deployments have no
+  // email to compare).
+  if (config.ownerKey && identity?.workspaceKey && identity.workspaceKey === config.ownerKey) {
+    return config;
+  }
+
+  if (!config.ownerEmail && !config.ownerKey) {
+    return { configured: false, reason: "owner-not-set" };
+  }
+  return { configured: false, reason: "not-owner" };
+}
+
+/** Does this workspace own the configured mailbox? Used by the voice path. */
+export async function workspaceOwnsMail(userKey, env = process.env) {
+  const config = mailConfig(env);
+  if (!config.configured) return false;
+  if (config.ownerKey && config.ownerKey === userKey) return true;
+  // Otherwise fall back to the binding recorded when the owner signed in.
+  return isMailOwner(userKey);
 }
 
 /** Terms that mean the user is asking about mail. */
@@ -191,11 +246,63 @@ export function describeMail(summary, { limit = 5 } = {}) {
   return lines.join("\n");
 }
 
-/** Prompt section, or "" when the user did not ask about mail. */
-export function mailPromptSection(summary, { limit = 5 } = {}) {
-  const text = describeMail(summary, { limit });
-  if (!text) return "";
-  return text;
+/**
+ * Prompt section for the mail block.
+ *
+ * By default this is only a count: sending someone's senders and subjects to a
+ * third-party model is a disclosure the user has to opt into with
+ * `MAIL_ALLOW_MODEL=1`. Without it the assistant can still say "你有 3 封未读",
+ * which is what most spoken questions actually need.
+ */
+export function mailPromptSection(summary, { limit = 5, includeMessages = false } = {}) {
+  if (!summary?.ok) return "";
+  if (!includeMessages) {
+    return `未读 ${summary.unread} 封，共 ${summary.total} 封（内容未提供给模型）。`;
+  }
+  return describeMail(summary, { limit });
+}
+
+/**
+ * The one workspace allowed to read the configured mailbox.
+ *
+ * The mailbox comes from environment variables, so it belongs to a single
+ * person. Binding it to a workspace here means the voice gateway — which knows
+ * only a user key, not an email — can still tell whether that user is the owner,
+ * and every other viewer is refused.
+ */
+export async function claimMailOwner(userKey, email) {
+  await sql(
+    `insert into charm_mail_owner (user_key, email) values ($1, $2)
+     on conflict (user_key) do update set email = $2`,
+    [userKey, String(email || "").toLowerCase()]
+  );
+}
+
+export async function isMailOwner(userKey) {
+  const rows = await sql("select 1 as ok from charm_mail_owner where user_key = $1", [userKey]);
+  return rows.length > 0;
+}
+
+export async function releaseMailOwner(userKey) {
+  await sql("delete from charm_mail_owner where user_key = $1", [userKey]);
+}
+
+/**
+ * Bind the mailbox to this workspace the first time its owner is seen.
+ *
+ * Called from the web routes, which have the viewer's email. The voice gateway
+ * only has a user key, so the binding is recorded once here and looked up later
+ * by `isMailOwner`.
+ */
+export async function ensureMailOwner(userKey, email, env = process.env) {
+  const config = mailConfig(env);
+  if (!config.configured || !config.ownerEmail) return false;
+  const who = String(email || "").trim().toLowerCase();
+  if (!who || who !== config.ownerEmail) return false;
+  if (!(await isMailOwner(userKey))) {
+    await claimMailOwner(userKey, who);
+  }
+  return true;
 }
 
 /**
@@ -209,7 +316,9 @@ const envelopeCache = new Map();
 
 export async function cachedSummary(config, { ttlMs = DEFAULT_TTL_MS, now = Date.now(), clientFactory } = {}) {
   if (!config?.configured) return { ok: false, reason: config?.reason || "not-configured" };
-  const key = config.user;
+  // Key by owner as well as account: one deployment could later hold more than
+  // one mailbox, and a shared key would hand one person's headers to another.
+  const key = `${config.ownerEmail || "unowned"}::${config.user}`;
   const hit = envelopeCache.get(key);
   if (hit && now - hit.at < ttlMs) {
     return { ...hit.value, cached: true };
@@ -220,7 +329,12 @@ export async function cachedSummary(config, { ttlMs = DEFAULT_TTL_MS, now = Date
 }
 
 export function clearMailCache(user) {
-  if (user) envelopeCache.delete(user);
-  else envelopeCache.clear();
+  if (!user) {
+    envelopeCache.clear();
+    return;
+  }
+  for (const key of [...envelopeCache.keys()]) {
+    if (key.endsWith(`::${user}`)) envelopeCache.delete(key);
+  }
 }
 

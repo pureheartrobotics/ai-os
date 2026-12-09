@@ -34,15 +34,17 @@ test("public https feeds are accepted", () => {
 
 test("internal and unsafe targets are rejected", () => {
   const cases = {
+    // A name with no domain can only resolve inside our network.
     "https://localhost/cal.ics": "private-host",
-    "https://127.0.0.1/cal.ics": "private-host",
-    "https://169.254.169.254/latest/meta-data": "private-host",
-    "https://10.0.0.5/cal.ics": "private-host",
-    "https://192.168.1.10/cal.ics": "private-host",
-    "https://172.20.0.1/cal.ics": "private-host",
     "https://internal/cal.ics": "private-host",
     "https://printer.local/cal.ics": "private-host",
-    "https://[::1]/cal.ics": "private-host",
+    // A literal address is recognised as an address, not a name.
+    "https://127.0.0.1/cal.ics": "private-address",
+    "https://169.254.169.254/latest/meta-data": "private-address",
+    "https://10.0.0.5/cal.ics": "private-address",
+    "https://192.168.1.10/cal.ics": "private-address",
+    "https://172.20.0.1/cal.ics": "private-address",
+    "https://[::1]/cal.ics": "private-address",
     "http://calendar.google.com/cal.ics": "https-required",
     "https://user:pass@calendar.google.com/cal.ics": "no-credentials-in-url",
     "https://calendar.google.com:8443/cal.ics": "non-standard-port",

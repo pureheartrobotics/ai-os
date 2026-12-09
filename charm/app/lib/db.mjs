@@ -73,6 +73,11 @@ create table if not exists charm_calendar_events (
   created_at timestamptz not null default now()
 );
 create index if not exists charm_calendar_events_user on charm_calendar_events (user_key, starts_at);
+create table if not exists charm_mail_owner (
+  user_key text primary key,
+  email text not null,
+  created_at timestamptz not null default now()
+);
 `;
 
 /**

@@ -3,8 +3,13 @@ import { sql } from "./db.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
 import { addReminder, listUntimedReminders, listUpcomingReminders, scheduleReminder } from "./reminders.mjs";
-import { cachedSummary, mailConfig, mailPromptSection, wantsMail } from "./mail.mjs";
 import {
+  cachedSummary,
+  mailConfig,
+  mailPromptSection,
+  wantsMail,
+  workspaceOwnsMail,
+} from "./mail.mjs";import {
   buildDistillMessages,
   interpretDistilled,
   mergeFact,
@@ -371,7 +376,7 @@ export async function runTurn(userKey, userText) {
   } else {
     const picked = selectMemory(state.memory, userText);
     const calendar = await calendarContext(userKey).catch(() => ({ text: "" }));
-    const mail = await mailContext(userText).catch(() => ({ text: "" }));
+    const mail = await mailContext(userKey, userText).catch(() => ({ text: "" }));
     const upcoming = (await listUpcomingReminders(userKey, { limit: 5 }).catch(() => [])) || [];
     const untimed = (await listUntimedReminders(userKey, { limit: 5 }).catch(() => [])) || [];
     const messages = [
@@ -407,17 +412,32 @@ export async function runTurn(userKey, userText) {
   };
 }
 
-/** Mail is only fetched when the turn is about mail: it costs a network round trip. */
-async function mailContext(userText) {
+/**
+ * Mail is only fetched when the turn is about mail: it costs a network round trip.
+ *
+ * Two gates beyond "is a mailbox configured":
+ *   - only the owner's workspace may read it (it is one account, not per-user);
+ *   - senders and subjects reach the model only when the operator opted in.
+ */
+async function mailContext(userKey, userText) {
   if (!wantsMail(userText)) return { text: "", count: 0 };
   const config = mailConfig();
   if (!config.configured) {
     return { text: "", count: 0, reason: config.reason };
   }
+  if (!(await workspaceOwnsMail(userKey))) {
+    return { text: "", count: 0, reason: "not-owner" };
+  }
   const summary = await cachedSummary(config);
   if (!summary.ok) return { text: "", count: 0, reason: summary.reason };
-  const text = mailPromptSection(summary);
-  return { text, count: summary.messages.length, unread: summary.unread };
+  const text = mailPromptSection(summary, { includeMessages: config.allowModel });
+  return {
+    text,
+    count: summary.messages.length,
+    unread: summary.unread,
+    // So the prompt can tell the model it may only report counts.
+    messagesShared: Boolean(config.allowModel),
+  };
 }
 
 export async function getMemory(userKey) {
@@ -442,7 +462,7 @@ export async function getTurnContext(userKey, query = "") {
 
   // Only touch the mailbox when the turn is actually about mail: it is a
   // network round trip to someone else's server.
-  const mail = await mailContext(query).catch(() => ({ text: "", count: 0 }));
+  const mail = await mailContext(userKey, query).catch(() => ({ text: "", count: 0 }));
   return {
     profile: state.profile,
     core: picked.core,
