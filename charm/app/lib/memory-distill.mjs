@@ -92,6 +92,8 @@ export function readEntries(memory) {
   for (const raw of String(memory || "").split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
+    // The seeded placeholder is not a fact.
+    if (/^[（(]Agent 会把你交代过的长期事项记在这里[。）)]*$/.test(line)) continue;
     out.push({
       text: line.replace(BULLET, "").replace(PIN, "").trim(),
       pinned: /\[\[pin\]\]/i.test(line),

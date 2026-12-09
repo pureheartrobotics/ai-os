@@ -43,6 +43,11 @@ test("readEntries parses lines and marks pins", () => {
   assert.equal(entries[1].pinned, true);
 });
 
+test("readEntries ignores the seeded placeholder", () => {
+  const entries = readEntries("# Memory\n\n（Agent 会把你交代过的长期事项记在这里。）\n");
+  assert.deepEqual(entries, []);
+});
+
 test("planWrite appends a genuinely new fact", () => {
   const entries = readEntries(BASE);
   const plan = planWrite(entries, "对花生过敏");

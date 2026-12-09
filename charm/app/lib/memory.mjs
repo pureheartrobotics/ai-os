@@ -24,6 +24,8 @@ export function parseMemory(memory) {
     const line = raw.trim();
     if (!line) continue;
     if (HEADING.test(line)) continue;
+    // The seeded placeholder is not a fact.
+    if (/^[（(]Agent 会把你交代过的长期事项记在这里[。）)]*$/.test(line)) continue;
     entries.push({
       text: line.replace(BULLET, "").replace(PIN, "").trim(),
       pinned: PIN.test(line),
