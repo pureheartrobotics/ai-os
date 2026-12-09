@@ -249,6 +249,7 @@ ${memory}
   [[ACTION:notes_write|标题|正文]]
   [[ACTION:reminders_add|内容|时间]]
   [[ACTION:memory_append|一句话]]
+- memory_append 只写一条长期有用的事实（不超过 24 字）；寒暄和一次性请求不要写。
 - 这些写入要用户确认后才生效，不要说你已经写好了。
 `;
 }

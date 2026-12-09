@@ -1,6 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
+import {
+  buildDistillMessages,
+  interpretDistilled,
+  mergeFact,
+  normalizeFact,
+  readEntries,
+} from "./memory-distill.mjs";
 
 const API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 const MODEL = process.env.CHARM_MODEL || "deepseek-flash";
@@ -151,6 +158,7 @@ ${memoryBlock}
   [[ACTION:notes_write|标题|正文]]
   [[ACTION:reminders_add|内容|时间]]
   [[ACTION:memory_append|一句话]]
+- memory_append 只写一条长期有用的事实（不超过 24 字），不要把整句话抄进去；寒暄、一次性请求不要写。
 - 不要假装已经完成尚未确认的写入。
 `;
 }
@@ -427,15 +435,52 @@ async function applyApproval(userKey, item) {
     return { ok: true };
   }
   if (item.connector === "memory" && item.action === "append") {
-    const line = String(payload.line || "").trim().slice(0, 500);
-    if (line) {
-      const state = await getUserState(userKey);
-      const cur = state.memory.replace(/\s*$/, "");
-      await putMemory(userKey, `${cur}\n- ${line}\n`);
+    const raw = String(payload.line || "").trim().slice(0, 500);
+    if (!raw) return { ok: true };
+    const state = await getUserState(userKey);
+    const distilled = await distillFact(raw, state.memory);
+    if (distilled.kind === "none") {
+      return { ok: true, skipped: "nothing worth remembering" };
     }
-    return { ok: true };
+    if (distilled.kind === "duplicate") {
+      return { ok: true, skipped: "already remembered" };
+    }
+    const merged = mergeFact(state.memory, distilled.text);
+    if (merged.kind === "duplicate") {
+      return { ok: true, skipped: "already remembered" };
+    }
+    if (merged.memory !== state.memory) {
+      await putMemory(userKey, merged.memory);
+    }
+    return { ok: true, kind: merged.kind, saved: merged.text };
   }
   return { ok: false, error: "unknown" };
+}
+
+/**
+ * Turn one spoken line into one storable fact.
+ * Uses the model when a key is configured; on any failure the deterministic
+ * normalizer still yields something usable, so a write never fails here.
+ */
+async function distillFact(rawLine, memory) {
+  const entries = readEntries(memory);
+  const fallback = normalizeFact(rawLine);
+  if (!fallback) return { kind: "none" };
+
+  if (!API_KEY) return { kind: "fact", text: fallback };
+
+  try {
+    const reply = await deepseekChat(buildDistillMessages(rawLine, entries), {
+      tools: false,
+      timeoutMs: 12_000,
+    });
+    const parsed = interpretDistilled(reply);
+    if (parsed.kind === "fact") return parsed;
+    if (parsed.kind === "duplicate" || parsed.kind === "none") return parsed;
+  } catch (e) {
+    // Fall through to the deterministic path.
+  }
+  return { kind: "fact", text: fallback };
 }
 
 export async function asrBytes(bytes, filename) {
