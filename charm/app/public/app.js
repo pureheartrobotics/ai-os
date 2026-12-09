@@ -228,7 +228,7 @@ async function sendText(text) {
     const res = await fetchWithTimeout(`${apiBase()}/v1/me/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: trimmed, speak: true }),
+      body: JSON.stringify({ text: trimmed }),
       cache: "no-store",
     });
     const data = await res.json().catch(() => ({}));
