@@ -81,6 +81,10 @@ ai-os service enable     # 可选：登录 Windows 后自动启动
 
 ---
 
+## Charm（口袋 Agent，工作名）
+
+与桌面按钮独立的产品线：对齐 Muse Charm 技术路线（设备做入口，云端跑个人 Agent），模型用 DeepSeek。最小原型在 [`charm/`](charm/)。
+
 ## 桌面按钮
 
 桌上放一个运行开源[小智固件](https://github.com/78/xiaozhi-esp32)的 ESP32-S3 设备，按住说话，由电脑或手机执行，结果在按钮上念出来。
