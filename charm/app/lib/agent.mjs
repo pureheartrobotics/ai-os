@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
+import { addReminder, listUpcomingReminders } from "./reminders.mjs";
 import { cachedSummary, mailConfig, mailPromptSection, wantsMail } from "./mail.mjs";
 import {
   buildDistillMessages,
@@ -145,12 +146,13 @@ export async function putMemory(userKey, memory) {
   );
 }
 
-export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock = "") {
+export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock = "", reminderBlock = "") {
   // Order matters for prefix caching: everything static first, and the block
   // that changes per turn last, so a cache hit covers as much as possible.
   const memorySection = memoryBlock ? `\n## 长期记忆\n${memoryBlock}\n` : "";
   const calendarSection = calendarBlock ? `\n## 最近日程\n${calendarBlock}\n` : "";
   const mailSection = mailBlock ? `\n## 收件箱（只读，仅有发件人与主题）\n${mailBlock}\n` : "";
+  const reminderSection = reminderBlock ? `\n## 未完成提醒\n${reminderBlock}\n` : "";
   return `你是 Charm，用户的随身个人助手。模型后端是 DeepSeek。
 用简洁、口语化的中文回复，适合语音播报（短句，少用 markdown）。
 
@@ -164,11 +166,12 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
 - calendar_add 的时间必须是 YYYY-MM-DD HH:MM（24 小时制），只写整天就只写日期；不确定具体时间就先问用户，不要猜。
 - 用户问日程时直接看下面「最近日程」，不要编造。
 - 邮件只能读：你拿不到正文，也**不能回复、删除或标记已读**。用户要发信时说明现在做不到。
+- reminders_add 的时间请尽量写成 YYYY-MM-DD HH:MM，这样到点设备能主动提醒；只有「周五晚上」这种写法时也会存，但不会主动响。
 - 不要假装已经完成尚未确认的写入。
 
 ## 用户档案
 ${profile.replace(/\s*$/, "")}
-${memorySection}${calendarSection}${mailSection}`;
+${memorySection}${calendarSection}${reminderSection}${mailSection}`;
 }
 
 const ACTION_RE =
@@ -337,6 +340,7 @@ export async function runTurn(userKey, userText) {
     const picked = selectMemory(state.memory, userText);
     const calendar = await calendarContext(userKey).catch(() => ({ text: "" }));
     const mail = await mailContext(userText).catch(() => ({ text: "" }));
+    const upcoming = (await listUpcomingReminders(userKey, { limit: 5 }).catch(() => [])) || [];
     const messages = [
       {
         role: "system",
@@ -344,7 +348,10 @@ export async function runTurn(userKey, userText) {
           state.profile,
           renderMemoryBlocks(picked),
           calendar.text,
-          mail.text
+          mail.text,
+          upcoming.length
+            ? upcoming.map((r) => `- ${r.whenText || r.dueAt} ${r.text}`).join("\n")
+            : ""
         ),
       },
       { role: "user", content: userText },
@@ -395,6 +402,10 @@ export async function getTurnContext(userKey, query = "") {
   const state = await getUserState(userKey);
   const picked = selectMemory(state.memory, query);
   const calendar = await calendarContext(userKey).catch(() => ({ text: "", count: 0 }));
+  const reminders = await listUpcomingReminders(userKey).catch(() => []);
+  const reminderText = reminders.length
+    ? reminders.map((r) => `- ${r.whenText || r.dueAt} ${r.text}`).join("\n")
+    : "";
   // Only touch the mailbox when the turn is actually about mail: it is a
   // network round trip to someone else's server.
   const mail = await mailContext(query).catch(() => ({ text: "", count: 0 }));
@@ -406,6 +417,8 @@ export async function getTurnContext(userKey, query = "") {
     memory_stats: picked.stats,
     calendar: calendar.text,
     calendar_count: calendar.count,
+    reminders: reminderText,
+    reminder_count: reminders.length,
     mail: mail.text,
     mail_count: mail.count,
     mail_reason: mail.reason || null,
@@ -472,17 +485,11 @@ async function applyApproval(userKey, item) {
     return { ok: true };
   }
   if (item.connector === "reminders" && item.action === "add") {
-    await sql(
-      `insert into charm_reminders (id, user_key, text, when_text)
-       values ($1, $2, $3, $4)`,
-      [
-        `rem_${randomBytes(5).toString("hex")}`,
-        userKey,
-        String(payload.text || "").slice(0, 500),
-        String(payload.when || "").slice(0, 120),
-      ]
-    );
-    return { ok: true };
+    const reminder = await addReminder(userKey, {
+      text: String(payload.text || ""),
+      when: String(payload.when || ""),
+    });
+    return { ok: true, reminder };
   }
   if (item.connector === "calendar" && item.action === "add") {
     const summary = String(payload.summary || "日程").slice(0, 200);

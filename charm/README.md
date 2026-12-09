@@ -117,6 +117,33 @@ MAIL_IMAP_PASSWORD=<应用专用密码>    # Gmail/QQ 都需要应用专用密�
 - 不支持 OAuth：Gmail 需要应用专用密码；只开 OAuth 的账号用不了。
 - 只读 INBOX，不看其它文件夹。
 
+## 到点主动提醒
+
+提醒不再只是「记下来」，到点设备会自己开口。
+
+**怎么算「到点」**：提醒的 `when` 若能解析成明确时间（`YYYY-MM-DD` 或
+`YYYY-MM-DD HH:MM`，按 `CHARM_TZ_OFFSET_MINUTES` 时区解释），就写入 `due_at`；
+解析不出来（例如「周五晚上」）就**只存不响**——宁可漏响，不在猜的时间吵你。
+
+**怎么只响一次**：网关每 30 秒调一次内部接口领取到期提醒，领取是单条
+`UPDATE ... RETURNING`，所以即使开了多个网关，同一个提醒也只会被一个进程拿走并播报。
+
+**不会打断你**：以下情况这一轮直接跳过（下轮再试），不排队、不插话：
+
+- 设备正在说话（`busy`）
+- 用户正在说话（`listening`）
+- 我们的回答还在播放（`pacer.isSpeaking()`）
+
+**不会迟到的补播**：超过 6 小时的旧提醒不再补播，避免重启后一下子念一堆过期的。
+10 分钟内的宽限期仍然会响（刚断线重连那种）。
+
+**已经播过的不再喂给模型**：`listUpcomingReminders` 会排除 `notified_at` 非空的条目，
+否则模型会在下一轮把刚播过的提醒又念一遍。
+
+```bash
+CHARM_REMINDER_POLL_MS=30000   # 设为 0 关闭主动提醒
+```
+
 ## 文档
 
 - [产品简报](docs/product-brief.md)
@@ -137,3 +164,4 @@ MAIL_IMAP_PASSWORD=<应用专用密码>    # Gmail/QQ 都需要应用专用密�
 | `MAIL_IMAP_USER` | 否 | 邮箱地址；设置后才启用只读邮箱 |
 | `MAIL_IMAP_PASSWORD` | 否 | 应用专用密码（不是登录密码） |
 | `MAIL_IMAP_HOST` | 否 | 非主流服务商时手动指定 IMAP 主机 |
+| `CHARM_PGLITE_DIR` | 否 | 本地数据库目录；测试用它隔离，避免动开发数据 |

@@ -9,6 +9,7 @@ import {
   takeWrite,
 } from "../../lib/agent.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
+import { claimDueReminders } from "../../lib/reminders.mjs";
 
 const INTERNAL_TOKEN = (process.env.CHARM_INTERNAL_TOKEN || "").trim();
 
@@ -90,6 +91,15 @@ export default async function handler(req, res) {
       if (action === "pending") {
         const userKey = requireUserKey(body.user_key);
         sendJson(res, 200, { pending: await listPendingApprovals(userKey) });
+        return;
+      }
+
+      if (action === "claim_reminders") {
+        // Called by the voice gateway on a timer. Claiming is atomic, so a
+        // reminder is spoken once even with several gateways connected.
+        const userKey = requireUserKey(body.user_key);
+        const due = await claimDueReminders(userKey);
+        sendJson(res, 200, { due });
         return;
       }
     }

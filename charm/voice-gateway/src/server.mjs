@@ -328,6 +328,8 @@ wss.on("connection", (ws, req) => {
 
   log("connected", deviceId, "->", userKey);
 
+  startReminderLoop(ws, session);
+
   ws.on("message", async (data, isBinary) => {
     try {
       if (isBinary) {
@@ -423,11 +425,73 @@ wss.on("connection", (ws, req) => {
   });
 
   ws.on("close", () => {
+    stopReminderLoop(session);
     session.aec?.destroy();
     log("closed", deviceId);
   });
   ws.on("error", (e) => log("socket error", e.message));
 });
+
+/** How often the gateway checks for due reminders. */
+const REMINDER_POLL_MS = Number(process.env.CHARM_REMINDER_POLL_MS || 30_000);
+
+/**
+ * Speak reminders when they come due.
+ *
+ * The reminder is claimed only after we have decided we can speak it, so a
+ * device that is mid-conversation or gone does not swallow the reminder.
+ * Claiming is atomic on the server, so two gateways cannot both announce it.
+ */
+function startReminderLoop(ws, session) {
+  if (REMINDER_POLL_MS <= 0) return;
+  const timer = setInterval(() => {
+    announceDueReminders(ws, session).catch((e) => log("reminder", e.message));
+  }, REMINDER_POLL_MS);
+  timer.unref?.();
+  session.reminderTimer = timer;
+}
+
+function stopReminderLoop(session) {
+  if (session.reminderTimer) {
+    clearInterval(session.reminderTimer);
+    session.reminderTimer = null;
+  }
+}
+
+async function announceDueReminders(ws, session) {
+  // Never talk over the user, and never start while an answer is playing.
+  if (session.busy || session.listening || session.pacer?.isSpeaking()) return;
+  if (ws.readyState !== ws.OPEN) return;
+
+  const result = await charmApi("claim_reminders", {
+    method: "POST",
+    body: { user_key: session.userKey },
+  }).catch((e) => {
+    log("claim_reminders", e.message);
+    return { due: [] };
+  });
+
+  const due = result.due || [];
+  if (!due.length) return;
+
+  session.abortGen += 1;
+  session.aborted = false; // an earlier barge-in must not silence the reminder
+  const gen = session.abortGen;
+  sendJson(ws, { session_id: session.id, type: "tts", state: "start" });
+  try {
+    for (const reminder of due) {
+      if (session.abortGen !== gen) break;
+      // speakChunks sends sentence_start itself; sending it here too would
+      // duplicate the subtitle and synthesise the audio twice.
+      await speakChunks(ws, session, [`提醒你：${String(reminder.text || "").slice(0, 120)}`]);
+      log("announced reminder", reminder.id);
+    }
+  } finally {
+    if (session.abortGen === gen) {
+      sendJson(ws, { session_id: session.id, type: "tts", state: "stop" });
+    }
+  }
+}
 
 async function abortSpeaking(ws, session) {
   session.abortGen += 1;
@@ -543,7 +607,19 @@ async function handleConfirmation(ws, session, decision) {
       body: { user_key: session.userKey, id: first.id, allow: decision === "allow" },
     });
     const ok = decision === "allow" && result?.applied?.ok;
-    await speakChunks(ws, session, [ok ? "好的，已经记下了。" : "好，这次就不记了。"]);
+    // A reminder with no parseable time is stored but will never fire; saying
+    // "记下了" alone would leave the user waiting for a buzz that never comes.
+    const silent =
+      decision === "allow" &&
+      result?.applied?.reminder &&
+      result.applied.reminder.dueAt === null;
+    await speakChunks(ws, session, [
+      !ok
+        ? "好，这次就不记了。"
+        : silent
+          ? "记下了，不过这条没有具体时间，到点不会主动响。"
+          : "好的，已经记下了。",
+    ]);
     sendJson(ws, { session_id: session.id, type: "tts", state: "stop" });
     return true;
   } catch (e) {
