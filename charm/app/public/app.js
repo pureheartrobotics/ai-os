@@ -22,6 +22,11 @@ const approvalSection = $("approvals");
 const approvalList = $("approvalList");
 const healthLine = $("healthLine");
 const viewerLine = $("viewerLine");
+const todaySection = $("today");
+const todayList = $("todayList");
+const feedForm = $("feedForm");
+const feedUrl = $("feedUrl");
+const feedLine = $("feedLine");
 const player = $("player");
 
 function apiBase() {
@@ -431,8 +436,90 @@ textForm.addEventListener("submit", (e) => {
   sendText(text);
 });
 
+/** "14:30" / "全天", in the viewer's own zone. */
+function spokenTime(iso, allDay) {
+  if (allDay) return "全天";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+async function refreshToday() {
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/calendar?days=2`, { cache: "no-store" });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const events = data.events || [];
+    todayList.innerHTML = "";
+    if (!events.length) {
+      todaySection.hidden = true;
+      return;
+    }
+    todaySection.hidden = false;
+    for (const event of events.slice(0, 8)) {
+      const li = document.createElement("li");
+      li.className = "today-item";
+      const when = document.createElement("span");
+      when.className = "when";
+      when.textContent = spokenTime(event.start, event.all_day);
+      const what = document.createElement("span");
+      what.textContent = event.location
+        ? `${event.summary}（${event.location}）`
+        : event.summary;
+      li.append(when, what);
+      todayList.append(li);
+    }
+  } catch {
+    /* the calendar is optional; never block the main UI on it */
+  }
+}
+
+async function refreshFeed() {
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/calendar/feed`, { cache: "no-store" });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (!data.configured) {
+      feedLine.textContent = "日历订阅：未设置（只能看 Charm 里记的日程）";
+      feedLine.className = "health";
+      return;
+    }
+    const err = data.last_error ? `，上次抓取失败：${data.last_error}` : "";
+    feedLine.textContent = `日历订阅：已连接 ${data.host}${err}`;
+    feedLine.className = data.last_error ? "health bad" : "health ok";
+  } catch (err) {
+    feedLine.textContent = `日历订阅：读取失败（${err.message || err}）`;
+    feedLine.className = "health bad";
+  }
+}
+
+feedForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = feedUrl.value.trim();
+  if (!url) return;
+  feedLine.textContent = "日历订阅：保存中…";
+  feedLine.className = "health";
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/calendar/feed`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    feedUrl.value = "";
+    await refreshFeed();
+    await refreshToday();
+  } catch (err) {
+    feedLine.textContent = `日历订阅：保存失败（${err.message || err}）`;
+    feedLine.className = "health bad";
+  }
+});
+
 bindHold();
 refreshHealth();
 refreshViewer();
 refreshApprovals();
+refreshToday();
+refreshFeed();
 setMood("idle", "待命");

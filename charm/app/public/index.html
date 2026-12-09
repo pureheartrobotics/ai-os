@@ -61,10 +61,26 @@
         <ul id="approvalList"></ul>
       </section>
 
+      <section id="today" class="approvals" hidden>
+        <h2>接下来</h2>
+        <ul id="todayList"></ul>
+      </section>
+
       <details class="settings">
         <summary>设置</summary>
         <p id="viewerLine" class="health">登录身份：检查中…</p>
         <p id="healthLine" class="health">检查服务中…</p>
+        <form id="feedForm" class="feed-form">
+          <label class="sr-only" for="feedUrl">日历订阅地址</label>
+          <input
+            id="feedUrl"
+            type="url"
+            placeholder="粘贴日历的只读订阅地址（https）"
+            autocomplete="off"
+          />
+          <button type="submit">保存</button>
+        </form>
+        <p id="feedLine" class="health">日历订阅：未设置</p>
         <p class="health">
           你说的话会发送给 DeepSeek 处理；Charm 不经过其它第三方。
         </p>

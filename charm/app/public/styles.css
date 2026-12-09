@@ -290,6 +290,37 @@ body {
   gap: 0.65rem;
 }
 
+.today-item {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr;
+  gap: 0.6rem;
+  align-items: baseline;
+  font-size: 0.95rem;
+}
+
+.today-item .when {
+  color: var(--brass);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+
+.feed-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.feed-form button {
+  border: 0;
+  border-radius: 0.9rem;
+  padding: 0 0.9rem;
+  background: rgba(31, 107, 87, 0.9);
+  color: var(--foam);
+  font: inherit;
+  font-weight: 600;
+}
+
 .approvals li {
   display: grid;
   gap: 0.55rem;

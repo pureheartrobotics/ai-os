@@ -104,7 +104,11 @@ async function handleTurn(ws, session, userKey, transcript) {
   const messages = [
     {
       role: "system",
-      content: contextPrompt(context.profile, context.memory_block ?? context.memory ?? ""),
+      content: contextPrompt(
+        context.profile,
+        context.memory_block ?? context.memory ?? "",
+        context.calendar ?? ""
+      ),
     },
     { role: "user", content: transcript },
   ];
@@ -236,10 +240,11 @@ async function speakChunks(ws, session, sentences) {
   }
 }
 
-function contextPrompt(profile, memory) {
-  // Static instructions first, the per-turn memory block last, so prefix
-  // caching covers as much of the prompt as possible.
+function contextPrompt(profile, memory, calendar = "") {
+  // Static instructions first, the per-turn blocks last, so prefix caching
+  // covers as much of the prompt as possible.
   const memorySection = memory ? `\n## 长期记忆\n${memory}\n` : "";
+  const calendarSection = calendar ? `\n## 最近日程\n${calendar}\n` : "";
   return `你是 Charm，用户的随身个人助手。现在是语音对话，请用很短的口语短句回答，一般不超过三句。
 不要使用 markdown、列表或表情符号。
 
@@ -248,12 +253,15 @@ function contextPrompt(profile, memory) {
   [[ACTION:notes_write|标题|正文]]
   [[ACTION:reminders_add|内容|时间]]
   [[ACTION:memory_append|一句话]]
+  [[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]
 - memory_append 只写一条长期有用的事实（不超过 24 字）；寒暄和一次性请求不要写。
+- calendar_add 的时间必须是 YYYY-MM-DD HH:MM；不确定时间就先问，不要猜。
+- 用户问日程时看下面「最近日程」，不要编造。
 - 这些写入要用户确认后才生效，不要说你已经写好了。
 
 ## 用户档案
 ${String(profile || "").replace(/\s*$/, "")}
-${memorySection}`;
+${memorySection}${calendarSection}`;
 }
 
 const httpServer = createServer((req, res) => {

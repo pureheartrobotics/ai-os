@@ -14,7 +14,7 @@
 | DeepSeek 对话 | `deepseek-flash`；检索类问题才启用联网搜索 / 读链接 |
 | 语音 | DeepSeek ASR 进、TTS 出；回答先显示再朗读 |
 | 记忆 | 档案 / 长期记忆存库；写入前先压成一条事实并去重，每轮只注入稳定核心 + 当轮相关条目 |
-| 连接器 | 笔记、提醒；敏感写操作走审批（Sentinel 简化版） |
+| 连接器 | 笔记、提醒、**日历**（本地可写 + 只读 iCal 订阅）；敏感写操作走审批（Sentinel 简化版） |
 | 设备 API | HTTP，供日后口袋硬件对接 |
 | 手机 Web 壳 | `charm/app/public`：按住说话 / 打字 / 审批 |
 | 小智语音网关 | `charm/voice-gateway`：小智设备直连，流式按句播放（独立部署，见其 README） |
@@ -45,6 +45,32 @@ export DEEPSEEK_API_KEY=sk-...
 uvicorn charm_agent.main:app --reload --port 8787
 ```
 
+## 日历
+
+两种来源，写入方向刻意分开：
+
+| 来源 | 读 | 写 |
+| --- | --- | --- |
+| **只读订阅**（Google / Outlook / Apple 的「私密地址」） | ✅ 缓存 10 分钟 | ❌ 永不回写 |
+| **Charm 本地日程** | ✅ | ✅ 但要先确认 |
+
+这样设计的原因：说错一句话最多多一条本地日程，绝不可能改动你真实的会议。
+
+**接订阅**：网页「设置」里粘贴 `https://` 开头的 iCal 地址。地址只在服务端使用，
+接口只回主机名，不回显完整 URL（它是 bearer 凭证）。
+
+**服务端会拦截的目标**（`lib/calendar.mjs`）：非 https、带账号密码、非 443 端口，
+以及 `localhost` / `127.0.0.0/8` / `10.x` / `192.168.x` / `172.16-31.x` / `169.254.x`（含云元数据）/
+`.local` / `.internal` / IPv6 本地地址。重定向到这些地址同样拒绝。
+
+**日程怎么写进去**：模型输出 `[[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]`，
+进审批队列，确认后落库。时间只接受 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:MM`；
+「明天下午三点」这种含糊说法会被拒（`unparsed-time`）并让模型先问清楚——
+**宁可多问一句，也不猜时间**。
+
+重复日程（`RRULE` 的 DAILY / WEEKLY / MONTHLY，含 `BYDAY`、`COUNT`、`UNTIL`）会展开成
+具体日期；不支持的规则退化成「只发生一次」，不会假装它每天都有。
+
 ## 文档
 
 - [产品简报](docs/product-brief.md)
@@ -57,6 +83,8 @@ uvicorn charm_agent.main:app --reload --port 8787
 | 变量 | 必需 | 说明 |
 | --- | --- | --- |
 | `DEEPSEEK_API_KEY` | 是 | DeepSeek Open Platform Key |
+| `CHARM_INTERNAL_TOKEN` | 语音网关必需 | 网关调用内部接口的口令，≥16 位；不设则内部接口一律 503 |
 | `CHARM_DATA_DIR` | 否 | 默认 `charm/data` |
 | `CHARM_MODEL` | 否 | 默认 `deepseek-flash` |
 | `CHARM_VOICE_ID` | 否 | TTS 音色，默认 `stella` |
+| `CHARM_TZ_OFFSET_MINUTES` | 否 | 日历按哪个时区算「今天」，默认 480（UTC+8） |

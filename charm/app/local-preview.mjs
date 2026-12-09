@@ -14,6 +14,8 @@ import memory from "./api/me/memory.js";
 import approvals from "./api/me/approvals/index.js";
 import approvalId from "./api/me/approvals/[id].js";
 import tts from "./api/me/tts.js";
+import calendar from "./api/me/calendar/index.js";
+import calendarFeed from "./api/me/calendar/feed.js";
 import internalVoice from "./api/internal/voice.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,6 +66,18 @@ function match(method, pathname) {
       req.query = { ...(req.query || {}), id: decodeURIComponent(appr[1]) };
       return approvalId(req, res);
     };
+  }
+  if (
+    (method === "GET" || method === "POST") &&
+    (pathname === "/v1/me/calendar" || pathname === "/api/me/calendar")
+  ) {
+    return calendar;
+  }
+  if (
+    ["GET", "PUT", "POST", "DELETE"].includes(method) &&
+    (pathname === "/v1/me/calendar/feed" || pathname === "/api/me/calendar/feed")
+  ) {
+    return calendarFeed;
   }
   if (pathname === "/api/internal/voice") {
     return internalVoice;

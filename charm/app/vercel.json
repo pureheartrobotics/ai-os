@@ -13,6 +13,8 @@
     { "source": "/v1/me/voice", "destination": "/api/me/voice" },
     { "source": "/v1/me/tts", "destination": "/api/me/tts" },
     { "source": "/v1/me/memory", "destination": "/api/me/memory" },
+    { "source": "/v1/me/calendar", "destination": "/api/me/calendar" },
+    { "source": "/v1/me/calendar/feed", "destination": "/api/me/calendar/feed" },
     { "source": "/v1/me/approvals", "destination": "/api/me/approvals" },
     { "source": "/v1/me/approvals/:id", "destination": "/api/me/approvals/:id" }
   ]

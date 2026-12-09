@@ -1,0 +1,207 @@
+/**
+ * Calendar storage and the pieces a turn needs.
+ *
+ * The external feed is cached, not queried per turn: a voice turn must not wait
+ * on someone else's server, and a feed that is briefly down should leave the
+ * assistant with yesterday's copy rather than nothing.
+ */
+import { randomBytes } from "node:crypto";
+import { sql } from "./db.mjs";
+import {
+  describeEvent,
+  expandEvents,
+  fetchFeed,
+  localDateString,
+  localDayBounds,
+  validateFeedUrl,
+} from "./calendar.mjs";
+
+const FEED_TTL_MS = 10 * 60 * 1000;
+const MAX_CONTEXT_LINES = 12;
+
+export async function getFeed(userKey) {
+  const rows = await sql(
+    "select url, cached_ics, fetched_at, last_error from charm_calendar_feed where user_key = $1",
+    [userKey]
+  );
+  return rows[0] || null;
+}
+
+export async function setFeed(userKey, rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) {
+    await sql("delete from charm_calendar_feed where user_key = $1", [userKey]);
+    return { ok: true, cleared: true };
+  }
+  const valid = validateFeedUrl(url);
+  if (!valid.ok) return { ok: false, reason: valid.reason };
+
+  await sql(
+    `insert into charm_calendar_feed (user_key, url, updated_at)
+     values ($1, $2, now())
+     on conflict (user_key) do update set url = $2, cached_ics = null, fetched_at = null, last_error = null`,
+    [userKey, valid.url]
+  );
+  return { ok: true };
+}
+
+/** Refresh the cached feed when it is stale. Never throws. */
+export async function refreshFeedIfStale(userKey, { now = Date.now(), force = false } = {}) {
+  const feed = await getFeed(userKey);
+  if (!feed) return { ok: false, reason: "no-feed" };
+
+  const fetchedAt = feed.fetched_at ? Date.parse(feed.fetched_at) : 0;
+  if (!force && fetchedAt && now - fetchedAt < FEED_TTL_MS) {
+    return { ok: true, cached: true, ics: feed.cached_ics || "" };
+  }
+
+  const result = await fetchFeed(feed.url);
+  if (!result.ok) {
+    await sql(
+      "update charm_calendar_feed set last_error = $2, fetched_at = now() where user_key = $1",
+      [userKey, result.reason]
+    );
+    // Keep serving the stale copy; a broken feed should not blank the calendar.
+    return { ok: false, reason: result.reason, ics: feed.cached_ics || "" };
+  }
+
+  await sql(
+    `update charm_calendar_feed
+     set cached_ics = $2, fetched_at = now(), last_error = null
+     where user_key = $1`,
+    [userKey, result.text || ""]
+  );
+  return { ok: true, events: result.events, skipped: result.skipped, ics: result.text || "" };
+}
+
+export async function addLocalEvent(userKey, { summary, startsAt, endsAt = null, location = "", allDay = false }) {
+  const id = `evt_${randomBytes(6).toString("hex")}`;
+  await sql(
+    `insert into charm_calendar_events (id, user_key, summary, location, starts_at, ends_at, all_day, source)
+     values ($1, $2, $3, $4, $5, $6, $7, 'local')`,
+    [id, userKey, String(summary || "日程").slice(0, 200), String(location || "").slice(0, 200), startsAt, endsAt, Boolean(allDay)]
+  );
+  return { id, summary, startsAt, endsAt, location, allDay };
+}
+
+export async function listLocalEvents(userKey, { from, to }) {
+  return sql(
+    `select id, summary, location, starts_at as "startsAt", ends_at as "endsAt", all_day as "allDay"
+     from charm_calendar_events
+     where user_key = $1 and starts_at >= $2 and starts_at < $3
+     order by starts_at asc
+     limit 100`,
+    [userKey, from.toISOString(), to.toISOString()]
+  );
+}
+
+/** Events for a local day, from both sources, already described for speech. */
+export async function eventsForDay(userKey, { date = new Date(), days = 1, limit = 40 } = {}) {
+  const out = [];
+  const offsets = [];
+
+  for (let i = 0; i < days; i++) {
+    const day = new Date(date.getTime() + i * 24 * 60 * 60 * 1000);
+    offsets.push(day);
+  }
+
+  const feed = await getFeed(userKey);
+  let feedEvents = [];
+  if (feed) {
+    const refreshed = await refreshFeedIfStale(userKey);
+    if (refreshed.ok && refreshed.events) feedEvents = refreshed.events;
+    else if (refreshed.ics) {
+      const { parseCalendar } = await import("./ics.mjs");
+      feedEvents = parseCalendar(refreshed.ics).events;
+    }
+  }
+
+  for (const day of offsets) {
+    const { start, end } = localDayBounds(day);
+    const locals = await listLocalEvents(userKey, { from: start, to: end });
+    for (const event of locals) {
+      out.push({
+        summary: event.summary,
+        location: event.location,
+        start: event.startsAt,
+        occurrenceStart: event.startsAt,
+        allDay: event.allDay,
+        source: "local",
+      });
+    }
+    if (feedEvents.length) {
+      out.push(
+        ...expandEvents(feedEvents, { from: start, to: end, limit }).map((event) => ({
+          ...event,
+          source: "feed",
+        }))
+      );
+    }
+  }
+
+  out.sort((a, b) => Date.parse(a.occurrenceStart) - Date.parse(b.occurrenceStart));
+  return { events: out, day: localDateString(date), hasFeed: Boolean(feed) };
+}
+
+/**
+ * A short calendar section for the system prompt.
+ * Returns "" when there is nothing to say, so the prompt stays small.
+ */
+export async function calendarContext(userKey, { date = new Date(), days = 2 } = {}) {
+  let data;
+  try {
+    data = await eventsForDay(userKey, { date, days });
+  } catch {
+    return { text: "", count: 0 };
+  }
+
+  if (!data.events.length) {
+    return { text: "", count: 0, hasFeed: data.hasFeed };
+  }
+
+  const lines = data.events
+    .slice(0, MAX_CONTEXT_LINES)
+    .map((event) => {
+      const day = localDateString(event.occurrenceStart);
+      return `- ${day} ${describeEvent(event)}`;
+    });
+
+  return {
+    text: lines.join("\n"),
+    count: data.events.length,
+    hasFeed: data.hasFeed,
+    truncated: data.events.length > MAX_CONTEXT_LINES,
+  };
+}
+
+/**
+ * Parse a spoken time into an ISO instant.
+ * Accepts "2026-12-12 15:00", "20261212T150000", and ISO with a zone.
+ * Returns null when we cannot be sure, so the caller can ask instead of guessing.
+ */
+export function parseWhen(text, { now = new Date(), offsetMinutes = 480 } = {}) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(raw);
+  if (iso) {
+    const [, y, mo, d, hh = "00", mi = "00"] = iso;
+    return {
+      iso: new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mi) - offsetMinutes * 60_000).toISOString(),
+      allDay: !iso[4],
+    };
+  }
+
+  const compact = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/.exec(raw);
+  if (compact) {
+    const [, y, mo, d, hh, mi, ss] = compact;
+    return {
+      iso: new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mi, +ss)).toISOString(),
+      allDay: false,
+    };
+  }
+
+  // "明天下午三点" style phrasing is left to the model; it must send a date.
+  void now;
+  return null;
+}

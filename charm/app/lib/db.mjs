@@ -50,6 +50,26 @@ create table if not exists charm_usage (
   turns int not null default 0,
   writes int not null default 0
 );
+create table if not exists charm_calendar_feed (
+  user_key text primary key,
+  url text not null,
+  cached_ics text,
+  fetched_at timestamptz,
+  last_error text,
+  updated_at timestamptz not null default now()
+);
+create table if not exists charm_calendar_events (
+  id text primary key,
+  user_key text not null,
+  summary text not null,
+  location text not null default '',
+  starts_at timestamptz not null,
+  ends_at timestamptz,
+  all_day boolean not null default false,
+  source text not null default 'local',
+  created_at timestamptz not null default now()
+);
+create index if not exists charm_calendar_events_user on charm_calendar_events (user_key, starts_at);
 `;
 
 async function startPostgres(url) {

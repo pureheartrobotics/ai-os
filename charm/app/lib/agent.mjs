@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
+import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
 import {
   buildDistillMessages,
   interpretDistilled,
@@ -143,10 +144,11 @@ export async function putMemory(userKey, memory) {
   );
 }
 
-export function systemPrompt(profile, memoryBlock) {
+export function systemPrompt(profile, memoryBlock, calendarBlock = "") {
   // Order matters for prefix caching: everything static first, and the block
   // that changes per turn last, so a cache hit covers as much as possible.
   const memorySection = memoryBlock ? `\n## 长期记忆\n${memoryBlock}\n` : "";
+  const calendarSection = calendarBlock ? `\n## 最近日程\n${calendarBlock}\n` : "";
   return `你是 Charm，用户的随身个人助手。模型后端是 DeepSeek。
 用简洁、口语化的中文回复，适合语音播报（短句，少用 markdown）。
 
@@ -155,16 +157,27 @@ export function systemPrompt(profile, memoryBlock) {
   [[ACTION:notes_write|标题|正文]]
   [[ACTION:reminders_add|内容|时间]]
   [[ACTION:memory_append|一句话]]
+  [[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]
 - memory_append 只写一条长期有用的事实（不超过 24 字），不要把整句话抄进去；寒暄、一次性请求不要写。
+- calendar_add 的时间必须是 YYYY-MM-DD HH:MM（24 小时制），只写整天就只写日期；不确定具体时间就先问用户，不要猜。
+- 用户问日程时直接看下面「最近日程」，不要编造。
 - 不要假装已经完成尚未确认的写入。
 
 ## 用户档案
 ${profile.replace(/\s*$/, "")}
-${memorySection}`;
+${memorySection}${calendarSection}`;
 }
 
 const ACTION_RE =
-  /\[\[ACTION:(notes_write|reminders_add|memory_append)\|([^\]]*)\]\]/g;
+  /\[\[ACTION:(notes_write|reminders_add|memory_append|calendar_add)\|([^\]]*)\]\]/g;
+
+/** Which stored connector each action writes to. */
+const CONNECTOR_FOR = {
+  notes_write: { connector: "notes", action: "write" },
+  reminders_add: { connector: "reminders", action: "add" },
+  memory_append: { connector: "memory", action: "append" },
+  calendar_add: { connector: "calendar", action: "add" },
+};
 
 export function stripActions(text) {
   return text.replace(ACTION_RE, "").trim();
@@ -195,6 +208,17 @@ export function parseActions(text) {
         payload: { line: parts[0] || "" },
         summary: `写入记忆：${parts[0] || ""}`,
       });
+    } else if (name === "calendar_add") {
+      const when = parts[1] || "";
+      out.push({
+        name,
+        payload: {
+          summary: parts[0] || "日程",
+          when,
+          location: parts[2] || "",
+        },
+        summary: `加日程：${parts[0] || ""}${when ? `（${when}）` : ""}`,
+      });
     }
   }
   return out;
@@ -216,14 +240,8 @@ export async function enqueueApprovals(userKey, actions) {
   const ids = [];
   for (const a of actions.slice(0, room)) {
     const id = `appr_${randomBytes(6).toString("hex")}`;
-    const connector =
-      a.name === "notes_write"
-        ? "notes"
-        : a.name === "reminders_add"
-          ? "reminders"
-          : "memory";
-    const action =
-      a.name === "notes_write" ? "write" : a.name === "reminders_add" ? "add" : "append";
+    const { connector, action } = CONNECTOR_FOR[a.name] || {};
+    if (!connector) continue;
     await sql(
       `insert into charm_approvals (id, user_key, connector, action, payload, summary, status)
        values ($1, $2, $3, $4, $5::jsonb, $6, 'pending')`,
@@ -314,10 +332,15 @@ export async function runTurn(userKey, userText) {
     raw = mockReply(userText);
   } else {
     const picked = selectMemory(state.memory, userText);
+    const calendar = await calendarContext(userKey).catch(() => ({ text: "" }));
     const messages = [
       {
         role: "system",
-        content: systemPrompt(state.profile, renderMemoryBlocks(picked)),
+        content: systemPrompt(
+          state.profile,
+          renderMemoryBlocks(picked),
+          calendar.text
+        ),
       },
       { role: "user", content: userText },
     ];
@@ -353,12 +376,15 @@ export async function getMemory(userKey) {
 export async function getTurnContext(userKey, query = "") {
   const state = await getUserState(userKey);
   const picked = selectMemory(state.memory, query);
+  const calendar = await calendarContext(userKey).catch(() => ({ text: "", count: 0 }));
   return {
     profile: state.profile,
     core: picked.core,
     relevant: picked.relevant,
     memory_block: renderMemoryBlocks(picked),
     memory_stats: picked.stats,
+    calendar: calendar.text,
+    calendar_count: calendar.count,
   };
 }
 
@@ -433,6 +459,25 @@ async function applyApproval(userKey, item) {
       ]
     );
     return { ok: true };
+  }
+  if (item.connector === "calendar" && item.action === "add") {
+    const summary = String(payload.summary || "日程").slice(0, 200);
+    const when = String(payload.when || "").trim();
+    const parsed = parseWhen(when);
+    if (!parsed) {
+      // Never guess a date: a wrong entry is worse than asking again.
+      return { ok: false, error: "unparsed-time", when };
+    }
+    const event = await addLocalEvent(userKey, {
+      summary,
+      startsAt: parsed.iso,
+      endsAt: parsed.allDay
+        ? new Date(Date.parse(parsed.iso) + 24 * 60 * 60 * 1000).toISOString()
+        : new Date(Date.parse(parsed.iso) + 60 * 60 * 1000).toISOString(),
+      location: String(payload.location || "").slice(0, 200),
+      allDay: parsed.allDay,
+    });
+    return { ok: true, event };
   }
   if (item.connector === "memory" && item.action === "append") {
     const raw = String(payload.line || "").trim().slice(0, 500);
