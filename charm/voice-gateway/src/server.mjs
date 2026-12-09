@@ -116,7 +116,8 @@ async function handleTurn(ws, session, userKey, transcript) {
         context.profile,
         context.memory_block ?? context.memory ?? "",
         context.calendar ?? "",
-        context.mail ?? ""
+        context.mail ?? "",
+        context.reminders ?? ""
       ),
     },
     { role: "user", content: transcript },
@@ -249,12 +250,13 @@ async function speakChunks(ws, session, sentences) {
   }
 }
 
-function contextPrompt(profile, memory, calendar = "", mail = "") {
+function contextPrompt(profile, memory, calendar = "", mail = "", reminders = "") {
   // Static instructions first, the per-turn blocks last, so prefix caching
   // covers as much of the prompt as possible.
   const memorySection = memory ? `\n## 长期记忆\n${memory}\n` : "";
   const calendarSection = calendar ? `\n## 最近日程\n${calendar}\n` : "";
   const mailSection = mail ? `\n## 收件箱（只读，仅有发件人与主题）\n${mail}\n` : "";
+  const reminderSection = reminders ? `\n## 未完成提醒\n${reminders}\n` : "";
   return `你是 Charm，用户的随身个人助手。现在是语音对话，请用很短的口语短句回答，一般不超过三句。
 不要使用 markdown、列表或表情符号。
 
@@ -274,7 +276,7 @@ function contextPrompt(profile, memory, calendar = "", mail = "") {
 
 ## 用户档案
 ${String(profile || "").replace(/\s*$/, "")}
-${memorySection}${calendarSection}${mailSection}`;
+${memorySection}${calendarSection}${reminderSection}${mailSection}`;
 }
 
 const httpServer = createServer((req, res) => {

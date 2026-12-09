@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
-import { addReminder, listUpcomingReminders } from "./reminders.mjs";
+import { addReminder, listUntimedReminders, listUpcomingReminders } from "./reminders.mjs";
 import { cachedSummary, mailConfig, mailPromptSection, wantsMail } from "./mail.mjs";
 import {
   buildDistillMessages,
@@ -144,6 +144,25 @@ export async function putMemory(userKey, memory) {
      on conflict (user_key) do update set memory = $3, updated_at = now()`,
     [userKey, DEFAULT_PROFILE, memory]
   );
+}
+
+/**
+ * One reminder block for the prompt, shared by the chat path and the voice path
+ * so the two can never describe the user's reminders differently.
+ *
+ * Untimed reminders are included on purpose: they never ring on their own, so if
+ * they are not shown the user has no way to find them again.
+ */
+export function renderReminderBlock(upcoming = [], untimed = []) {
+  const lines = [];
+  for (const r of upcoming) {
+    const repeat = r.repeatLabel ? `（${r.repeatLabel}重复）` : "";
+    lines.push(`- ${r.whenText || r.dueAt} ${r.text}${repeat}`);
+  }
+  for (const r of untimed) {
+    lines.push(`- ${r.text}（「${r.whenText || "无时间"}」，不会主动响）`);
+  }
+  return lines.join("\n");
 }
 
 export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock = "", reminderBlock = "") {
@@ -342,6 +361,7 @@ export async function runTurn(userKey, userText) {
     const calendar = await calendarContext(userKey).catch(() => ({ text: "" }));
     const mail = await mailContext(userText).catch(() => ({ text: "" }));
     const upcoming = (await listUpcomingReminders(userKey, { limit: 5 }).catch(() => [])) || [];
+    const untimed = (await listUntimedReminders(userKey, { limit: 5 }).catch(() => [])) || [];
     const messages = [
       {
         role: "system",
@@ -350,14 +370,7 @@ export async function runTurn(userKey, userText) {
           renderMemoryBlocks(picked),
           calendar.text,
           mail.text,
-          upcoming.length
-            ? upcoming
-                .map(
-                  (r) =>
-                    `- ${r.whenText || r.dueAt} ${r.text}${r.repeatLabel ? `（${r.repeatLabel}重复）` : ""}`
-                )
-                .join("\n")
-            : ""
+          renderReminderBlock(upcoming, untimed)
         ),
       },
       { role: "user", content: userText },
@@ -409,14 +422,12 @@ export async function getTurnContext(userKey, query = "") {
   const picked = selectMemory(state.memory, query);
   const calendar = await calendarContext(userKey).catch(() => ({ text: "", count: 0 }));
   const reminders = await listUpcomingReminders(userKey).catch(() => []);
-  const reminderText = reminders.length
-    ? reminders
-        .map(
-          (r) =>
-            `- ${r.whenText || r.dueAt} ${r.text}${r.repeatLabel ? `（${r.repeatLabel}重复）` : ""}`
-        )
-        .join("\n")
-    : "";
+  // Reminders with no usable time never ring on their own. Without surfacing
+  // them the user has no way to find them again, so they ride along here and
+  // the model can offer to give them a time.
+  const untimed = await listUntimedReminders(userKey, { limit: 5 }).catch(() => []);
+  const reminderBlock = renderReminderBlock(reminders, untimed);
+
   // Only touch the mailbox when the turn is actually about mail: it is a
   // network round trip to someone else's server.
   const mail = await mailContext(query).catch(() => ({ text: "", count: 0 }));
@@ -428,8 +439,9 @@ export async function getTurnContext(userKey, query = "") {
     memory_stats: picked.stats,
     calendar: calendar.text,
     calendar_count: calendar.count,
-    reminders: reminderText,
+    reminders: reminderBlock,
     reminder_count: reminders.length,
+    untimed_count: untimed.length,
     mail: mail.text,
     mail_count: mail.count,
     mail_reason: mail.reason || null,
