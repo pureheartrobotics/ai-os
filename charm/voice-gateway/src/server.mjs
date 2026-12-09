@@ -107,7 +107,8 @@ async function handleTurn(ws, session, userKey, transcript) {
       content: contextPrompt(
         context.profile,
         context.memory_block ?? context.memory ?? "",
-        context.calendar ?? ""
+        context.calendar ?? "",
+        context.mail ?? ""
       ),
     },
     { role: "user", content: transcript },
@@ -240,11 +241,12 @@ async function speakChunks(ws, session, sentences) {
   }
 }
 
-function contextPrompt(profile, memory, calendar = "") {
+function contextPrompt(profile, memory, calendar = "", mail = "") {
   // Static instructions first, the per-turn blocks last, so prefix caching
   // covers as much of the prompt as possible.
   const memorySection = memory ? `\n## 长期记忆\n${memory}\n` : "";
   const calendarSection = calendar ? `\n## 最近日程\n${calendar}\n` : "";
+  const mailSection = mail ? `\n## 收件箱（只读，仅有发件人与主题）\n${mail}\n` : "";
   return `你是 Charm，用户的随身个人助手。现在是语音对话，请用很短的口语短句回答，一般不超过三句。
 不要使用 markdown、列表或表情符号。
 
@@ -257,11 +259,12 @@ function contextPrompt(profile, memory, calendar = "") {
 - memory_append 只写一条长期有用的事实（不超过 24 字）；寒暄和一次性请求不要写。
 - calendar_add 的时间必须是 YYYY-MM-DD HH:MM；不确定时间就先问，不要猜。
 - 用户问日程时看下面「最近日程」，不要编造。
+- 邮件只能读：拿不到正文，也不能回复、删除或标记已读。用户要发信时说明做不到。
 - 这些写入要用户确认后才生效，不要说你已经写好了。
 
 ## 用户档案
 ${String(profile || "").replace(/\s*$/, "")}
-${memorySection}${calendarSection}`;
+${memorySection}${calendarSection}${mailSection}`;
 }
 
 const httpServer = createServer((req, res) => {

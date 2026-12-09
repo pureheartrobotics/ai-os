@@ -27,6 +27,7 @@ const todayList = $("todayList");
 const feedForm = $("feedForm");
 const feedUrl = $("feedUrl");
 const feedLine = $("feedLine");
+const mailLine = $("mailLine");
 const player = $("player");
 
 function apiBase() {
@@ -516,10 +517,38 @@ feedForm.addEventListener("submit", async (e) => {
   }
 });
 
+async function refreshMail() {
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/mail`, { cache: "no-store" });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    if (!data.configured) {
+      const why =
+        data.reason === "unknown-provider"
+          ? "无法识别邮箱服务商"
+          : "未配置（需要服务器上的 MAIL_IMAP_* 变量）";
+      mailLine.textContent = `邮箱：${why}；只能读，不能发`;
+      mailLine.className = "health";
+      return;
+    }
+    if (!data.ok) {
+      mailLine.textContent = `邮箱：连接失败（${data.reason}）；只能读，不能发`;
+      mailLine.className = "health bad";
+      return;
+    }
+    mailLine.textContent = `邮箱：${data.provider} · 未读 ${data.unread} 封；只读，不能发信`;
+    mailLine.className = "health ok";
+  } catch (err) {
+    mailLine.textContent = `邮箱：状态读取失败（${err.message || err}）`;
+    mailLine.className = "health bad";
+  }
+}
+
 bindHold();
 refreshHealth();
 refreshViewer();
 refreshApprovals();
 refreshToday();
 refreshFeed();
+refreshMail();
 setMood("idle", "待命");

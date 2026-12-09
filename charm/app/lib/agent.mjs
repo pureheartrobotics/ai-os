@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
+import { cachedSummary, mailConfig, mailPromptSection, wantsMail } from "./mail.mjs";
 import {
   buildDistillMessages,
   interpretDistilled,
@@ -144,11 +145,12 @@ export async function putMemory(userKey, memory) {
   );
 }
 
-export function systemPrompt(profile, memoryBlock, calendarBlock = "") {
+export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock = "") {
   // Order matters for prefix caching: everything static first, and the block
   // that changes per turn last, so a cache hit covers as much as possible.
   const memorySection = memoryBlock ? `\n## 长期记忆\n${memoryBlock}\n` : "";
   const calendarSection = calendarBlock ? `\n## 最近日程\n${calendarBlock}\n` : "";
+  const mailSection = mailBlock ? `\n## 收件箱（只读，仅有发件人与主题）\n${mailBlock}\n` : "";
   return `你是 Charm，用户的随身个人助手。模型后端是 DeepSeek。
 用简洁、口语化的中文回复，适合语音播报（短句，少用 markdown）。
 
@@ -161,11 +163,12 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "") {
 - memory_append 只写一条长期有用的事实（不超过 24 字），不要把整句话抄进去；寒暄、一次性请求不要写。
 - calendar_add 的时间必须是 YYYY-MM-DD HH:MM（24 小时制），只写整天就只写日期；不确定具体时间就先问用户，不要猜。
 - 用户问日程时直接看下面「最近日程」，不要编造。
+- 邮件只能读：你拿不到正文，也**不能回复、删除或标记已读**。用户要发信时说明现在做不到。
 - 不要假装已经完成尚未确认的写入。
 
 ## 用户档案
 ${profile.replace(/\s*$/, "")}
-${memorySection}${calendarSection}`;
+${memorySection}${calendarSection}${mailSection}`;
 }
 
 const ACTION_RE =
@@ -333,13 +336,15 @@ export async function runTurn(userKey, userText) {
   } else {
     const picked = selectMemory(state.memory, userText);
     const calendar = await calendarContext(userKey).catch(() => ({ text: "" }));
+    const mail = await mailContext(userText).catch(() => ({ text: "" }));
     const messages = [
       {
         role: "system",
         content: systemPrompt(
           state.profile,
           renderMemoryBlocks(picked),
-          calendar.text
+          calendar.text,
+          mail.text
         ),
       },
       { role: "user", content: userText },
@@ -364,6 +369,19 @@ export async function runTurn(userKey, userText) {
   };
 }
 
+/** Mail is only fetched when the turn is about mail: it costs a network round trip. */
+async function mailContext(userText) {
+  if (!wantsMail(userText)) return { text: "", count: 0 };
+  const config = mailConfig();
+  if (!config.configured) {
+    return { text: "", count: 0, reason: config.reason };
+  }
+  const summary = await cachedSummary(config);
+  if (!summary.ok) return { text: "", count: 0, reason: summary.reason };
+  const text = mailPromptSection(summary);
+  return { text, count: summary.messages.length, unread: summary.unread };
+}
+
 export async function getMemory(userKey) {
   const state = await getUserState(userKey);
   return { profile: state.profile, memory: state.memory };
@@ -377,6 +395,9 @@ export async function getTurnContext(userKey, query = "") {
   const state = await getUserState(userKey);
   const picked = selectMemory(state.memory, query);
   const calendar = await calendarContext(userKey).catch(() => ({ text: "", count: 0 }));
+  // Only touch the mailbox when the turn is actually about mail: it is a
+  // network round trip to someone else's server.
+  const mail = await mailContext(query).catch(() => ({ text: "", count: 0 }));
   return {
     profile: state.profile,
     core: picked.core,
@@ -385,6 +406,9 @@ export async function getTurnContext(userKey, query = "") {
     memory_stats: picked.stats,
     calendar: calendar.text,
     calendar_count: calendar.count,
+    mail: mail.text,
+    mail_count: mail.count,
+    mail_reason: mail.reason || null,
   };
 }
 

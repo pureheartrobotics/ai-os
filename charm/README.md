@@ -78,6 +78,45 @@ uvicorn charm_agent.main:app --reload --port 8787
   （域名先解析到公网、再改到内网）。真要防这一层，需要在出口做解析后 IP 校验。
 - 订阅只在缓存过期（10 分钟）时抓取；抓取失败会继续用旧副本，`last_error` 里记原因。
 
+## 邮箱（只读）
+
+| 能力 | 状态 |
+| --- | --- |
+| 读发件人 / 主题 / 时间 / 未读数 | ✅ |
+| 读正文、附件 | ❌ 根本不取 |
+| 发信、回复、删除、标记已读 | ❌ 没有代码路径 |
+
+**这不是“先不做”，是设计上做不到**：`charm/app/lib/mail.mjs` 里没有 SMTP、没有
+`APPEND`/`STORE`/`EXPUNGE`，邮箱锁用 `readOnly: true` 打开。所以即使模型被误导，也不可能
+发出信或改动你的邮箱。
+
+**配置**（服务器环境变量，不经过网页、不入库）：
+
+```bash
+MAIL_IMAP_USER=you@gmail.com
+MAIL_IMAP_PASSWORD=<应用专用密码>    # Gmail/QQ 都需要应用专用密码，不是登录密码
+# MAIL_IMAP_HOST=...                # 非主流服务商时手动指定
+```
+
+已内置识别：Gmail、Outlook/Hotmail、QQ、163/126、iCloud、Yahoo。
+
+**行为**
+
+- 只有你问起邮件（含「邮件 / 收件箱 / 未读 / 有没有人给我发」等）时才会去连邮箱，
+  其它问题不付这个网络代价
+- 只取最近 20 封的信封，按 `Date` 排序，最多朗读 5 条
+- 信封缓存在**内存**里 5 分钟，**不写数据库**——避免在你不知情的地方攒出一份可搜索的
+  收件箱副本
+- 失败只说类别（`auth-failed` / `timeout` / `tls-failed` / `fetch-failed`），
+  不回显服务器原始错误，避免把账号名带出来
+
+**已知限制**
+
+- 只验证到「能连上 IMAP 并正确分类错误」这一步。**没有真实账号，所以成功登录、取信、
+  排序的完整链路未在真邮箱上验证过**。
+- 不支持 OAuth：Gmail 需要应用专用密码；只开 OAuth 的账号用不了。
+- 只读 INBOX，不看其它文件夹。
+
 ## 文档
 
 - [产品简报](docs/product-brief.md)
@@ -95,3 +134,6 @@ uvicorn charm_agent.main:app --reload --port 8787
 | `CHARM_MODEL` | 否 | 默认 `deepseek-flash` |
 | `CHARM_VOICE_ID` | 否 | TTS 音色，默认 `stella` |
 | `CHARM_TZ_OFFSET_MINUTES` | 否 | 日历按哪个时区算「今天」，默认 480（UTC+8） |
+| `MAIL_IMAP_USER` | 否 | 邮箱地址；设置后才启用只读邮箱 |
+| `MAIL_IMAP_PASSWORD` | 否 | 应用专用密码（不是登录密码） |
+| `MAIL_IMAP_HOST` | 否 | 非主流服务商时手动指定 IMAP 主机 |
