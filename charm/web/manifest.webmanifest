@@ -1,0 +1,10 @@
+{
+  "name": "Charm",
+  "short_name": "Charm",
+  "description": "Pocket DeepSeek agent shell",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1412",
+  "theme_color": "#0b1412",
+  "lang": "zh-CN"
+}

@@ -1,0 +1,361 @@
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  recording: false,
+  busy: false,
+  mediaStream: null,
+  audioContext: null,
+  processor: null,
+  chunks: [],
+  sampleRate: 16000,
+};
+
+const orb = $("orb");
+const statusEl = $("status");
+const transcriptEl = $("transcript");
+const replyEl = $("reply");
+const holdBtn = $("holdBtn");
+const textForm = $("textForm");
+const textInput = $("textInput");
+const approvalSection = $("approvals");
+const approvalList = $("approvalList");
+const healthLine = $("healthLine");
+const player = $("player");
+const userIdInput = $("userId");
+const apiBaseInput = $("apiBase");
+
+function apiBase() {
+  const raw = (apiBaseInput.value || "").trim().replace(/\/$/, "");
+  return raw || window.location.origin;
+}
+
+function userId() {
+  return (userIdInput.value || "demo").trim() || "demo";
+}
+
+function setMood(mood, label) {
+  orb.dataset.state = mood;
+  orb.className = `orb ${mood}`;
+  statusEl.textContent = label;
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  holdBtn.disabled = busy;
+  textInput.disabled = busy;
+}
+
+async function refreshHealth() {
+  try {
+    const res = await fetch(`${apiBase()}/health`);
+    const data = await res.json();
+    if (!res.ok) throw new Error("health failed");
+    const key = data.has_api_key ? "Key 已配置" : "未配置 DEEPSEEK_API_KEY";
+    healthLine.textContent = `服务正常 · ${data.model} · ${key}`;
+    healthLine.className = data.has_api_key ? "health ok" : "health bad";
+  } catch (err) {
+    healthLine.textContent = `连不上服务：${err.message || err}`;
+    healthLine.className = "health bad";
+  }
+}
+
+async function refreshApprovals() {
+  try {
+    const res = await fetch(`${apiBase()}/v1/users/${encodeURIComponent(userId())}/approvals`);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const pending = data.pending || [];
+    approvalList.innerHTML = "";
+    if (!pending.length) {
+      approvalSection.hidden = true;
+      return;
+    }
+    approvalSection.hidden = false;
+    for (const item of pending) {
+      const li = document.createElement("li");
+      const p = document.createElement("p");
+      p.textContent = item.summary || `${item.connector}.${item.action}`;
+      const actions = document.createElement("div");
+      actions.className = "approval-actions";
+      const allow = document.createElement("button");
+      allow.type = "button";
+      allow.className = "allow";
+      allow.textContent = "允许";
+      allow.addEventListener("click", () => decideApproval(item.id, true));
+      const deny = document.createElement("button");
+      deny.type = "button";
+      deny.className = "deny";
+      deny.textContent = "拒绝";
+      deny.addEventListener("click", () => decideApproval(item.id, false));
+      actions.append(allow, deny);
+      li.append(p, actions);
+      approvalList.append(li);
+    }
+  } catch (err) {
+    console.warn(err);
+  }
+}
+
+async function decideApproval(id, allow) {
+  setBusy(true);
+  setMood("thinking", "确认中");
+  try {
+    const res = await fetch(
+      `${apiBase()}/v1/users/${encodeURIComponent(userId())}/approvals/${encodeURIComponent(id)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allow }),
+      }
+    );
+    if (!res.ok) throw new Error(await res.text());
+    replyEl.textContent = allow ? "已确认。" : "已拒绝。";
+    await refreshApprovals();
+    setMood("idle", "待命");
+  } catch (err) {
+    replyEl.textContent = `审批失败：${err.message || err}`;
+    setMood("idle", "出错");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function playWavBase64(b64) {
+  if (!b64) return;
+  player.src = `data:audio/wav;base64,${b64}`;
+  setMood("speaking", "在说");
+  const done = () => setMood("idle", "待命");
+  player.onended = done;
+  player.onerror = done;
+  player.play().catch(() => done());
+}
+
+async function sendText(text) {
+  const trimmed = text.trim();
+  if (!trimmed || state.busy) return;
+  setBusy(true);
+  setMood("thinking", "在想");
+  transcriptEl.hidden = false;
+  transcriptEl.textContent = trimmed;
+  replyEl.textContent = "…";
+  try {
+    const res = await fetch(
+      `${apiBase()}/v1/users/${encodeURIComponent(userId())}/chat`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: trimmed, speak: true }),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    replyEl.textContent = data.reply || "（没有回复）";
+    await refreshApprovals();
+    if (data.audio_wav_base64) playWavBase64(data.audio_wav_base64);
+    else setMood("idle", "待命");
+  } catch (err) {
+    replyEl.textContent = `失败：${err.message || err}`;
+    setMood("idle", "出错");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function encodeWav(float32Arrays, inputSampleRate) {
+  // Downsample to 16 kHz mono PCM16
+  const targetRate = 16000;
+  const merged = mergeBuffers(float32Arrays);
+  const down = downsample(merged, inputSampleRate, targetRate);
+  const pcm = floatTo16BitPCM(down);
+  const buffer = new ArrayBuffer(44 + pcm.byteLength);
+  const view = new DataView(buffer);
+  writeString(view, 0, "RIFF");
+  view.setUint32(4, 36 + pcm.byteLength, true);
+  writeString(view, 8, "WAVE");
+  writeString(view, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(view, 36, "data");
+  view.setUint32(40, pcm.byteLength, true);
+  new Uint8Array(buffer, 44).set(new Uint8Array(pcm));
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function mergeBuffers(chunks) {
+  let len = 0;
+  for (const c of chunks) len += c.length;
+  const out = new Float32Array(len);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
+function downsample(buffer, from, to) {
+  if (to === from) return buffer;
+  const ratio = from / to;
+  const newLen = Math.round(buffer.length / ratio);
+  const result = new Float32Array(newLen);
+  for (let i = 0; i < newLen; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.floor((i + 1) * ratio);
+    let sum = 0;
+    let count = 0;
+    for (let j = start; j < end && j < buffer.length; j++) {
+      sum += buffer[j];
+      count++;
+    }
+    result[i] = count ? sum / count : 0;
+  }
+  return result;
+}
+
+function floatTo16BitPCM(float32) {
+  const buffer = new ArrayBuffer(float32.length * 2);
+  const view = new DataView(buffer);
+  for (let i = 0; i < float32.length; i++) {
+    let s = Math.max(-1, Math.min(1, float32[i]));
+    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return buffer;
+}
+
+function writeString(view, offset, str) {
+  for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+}
+
+async function startRecording() {
+  if (state.recording || state.busy) return;
+  try {
+    state.mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+      },
+    });
+  } catch (err) {
+    replyEl.textContent = "无法开麦，请用打字，或允许麦克风权限。";
+    return;
+  }
+
+  state.audioContext = new AudioContext();
+  state.sampleRate = state.audioContext.sampleRate;
+  const source = state.audioContext.createMediaStreamSource(state.mediaStream);
+  // ScriptProcessor is deprecated but widely available for a thin prototype.
+  const processor = state.audioContext.createScriptProcessor(4096, 1, 1);
+  state.chunks = [];
+  processor.onaudioprocess = (e) => {
+    if (!state.recording) return;
+    state.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  };
+  const mute = state.audioContext.createGain();
+  mute.gain.value = 0;
+  source.connect(processor);
+  processor.connect(mute);
+  mute.connect(state.audioContext.destination);
+  state.processor = processor;
+  state.recording = true;
+  holdBtn.setAttribute("aria-pressed", "true");
+  holdBtn.querySelector(".hold-label").textContent = "松开发送";
+  setMood("listening", "在听");
+}
+
+async function stopRecordingAndSend() {
+  if (!state.recording) return;
+  state.recording = false;
+  holdBtn.setAttribute("aria-pressed", "false");
+  holdBtn.querySelector(".hold-label").textContent = "按住说话";
+
+  try {
+    state.processor?.disconnect();
+    state.mediaStream?.getTracks().forEach((t) => t.stop());
+    await state.audioContext?.close();
+  } catch (_) {
+    /* ignore */
+  }
+
+  if (!state.chunks.length) {
+    setMood("idle", "待命");
+    return;
+  }
+
+  const wav = encodeWav(state.chunks, state.sampleRate);
+  state.chunks = [];
+  setBusy(true);
+  setMood("thinking", "在想");
+  transcriptEl.hidden = false;
+  transcriptEl.textContent = "（识别中…）";
+  replyEl.textContent = "…";
+
+  try {
+    const form = new FormData();
+    form.append("file", wav, "speech.wav");
+    const res = await fetch(
+      `${apiBase()}/v1/users/${encodeURIComponent(userId())}/voice?speak=true`,
+      { method: "POST", body: form }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    transcriptEl.textContent = data.transcript || "";
+    replyEl.textContent = data.reply || "（没有回复）";
+    await refreshApprovals();
+    if (data.audio_wav_base64) playWavBase64(data.audio_wav_base64);
+    else setMood("idle", "待命");
+  } catch (err) {
+    replyEl.textContent = `失败：${err.message || err}`;
+    setMood("idle", "出错");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function bindHold() {
+  const start = (e) => {
+    e.preventDefault();
+    startRecording();
+  };
+  const end = (e) => {
+    e.preventDefault();
+    stopRecordingAndSend();
+  };
+  holdBtn.addEventListener("pointerdown", start);
+  holdBtn.addEventListener("pointerup", end);
+  holdBtn.addEventListener("pointercancel", end);
+  holdBtn.addEventListener("pointerleave", (e) => {
+    if (state.recording) end(e);
+  });
+}
+
+textForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = textInput.value;
+  textInput.value = "";
+  sendText(text);
+});
+
+userIdInput.addEventListener("change", () => {
+  localStorage.setItem("charm.userId", userIdInput.value);
+  refreshApprovals();
+});
+apiBaseInput.addEventListener("change", () => {
+  localStorage.setItem("charm.apiBase", apiBaseInput.value);
+  refreshHealth();
+});
+
+const savedUser = localStorage.getItem("charm.userId");
+const savedBase = localStorage.getItem("charm.apiBase");
+if (savedUser) userIdInput.value = savedUser;
+if (savedBase) apiBaseInput.value = savedBase;
+
+bindHold();
+refreshHealth();
+refreshApprovals();
+setMood("idle", "待命");

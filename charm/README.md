@@ -16,8 +16,9 @@
 | 记忆 | `profile.md` / `memory.md`，每轮注入 system |
 | 连接器 | 笔记、提醒；敏感写操作走审批（Sentinel 简化版） |
 | 设备 API | HTTP，供日后口袋硬件对接 |
+| 手机 Web 壳 | `charm/web`：按住说话 / 打字 / 审批（同域由 API 托管） |
 
-未做（有意留给下一阶段）：真实每用户云 VM、5G、指纹、OLED 角色 UI、邮箱/日历真连接器。
+未做（有意留给下一阶段）：真实每用户云 VM、5G、指纹、真机 OLED 角色 UI、邮箱/日历真连接器。
 
 ## 快速跑起来
 
@@ -30,15 +31,17 @@ export DEEPSEEK_API_KEY=sk-...
 uvicorn charm_agent.main:app --reload --port 8787
 ```
 
+手机或浏览器打开 **`http://<这台机器局域网IP>:8787/`**（假 Charm 客户端）。  
+API 文档仍在 `http://127.0.0.1:8787/docs`。
+
 另开终端：
 
 ```bash
 cd charm/server && source .venv/bin/activate
 python ../scripts/smoke_demo.py
-# 或：curl -s localhost:8787/health
 ```
 
-浏览器打开 `http://127.0.0.1:8787/docs` 可试 API。
+> 手机访问需同一 Wi‑Fi；麦克风只在 HTTPS 或 localhost 下稳定可用。本机可用，外网调试请自行加反向代理 / tunnel。
 
 ## 文档
 

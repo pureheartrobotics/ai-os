@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b1412" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Charm</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Noto+Sans+SC:wght@400;500;700&family=Sora:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="atmosphere" aria-hidden="true"></div>
+
+    <main class="shell">
+      <header class="brand-stage">
+        <p class="eyebrow">DeepSeek · pocket agent</p>
+        <h1 class="brand">Charm</h1>
+        <p class="lede">按住说话，把事交给云端的你。</p>
+      </header>
+
+      <section class="stage" aria-live="polite">
+        <div id="orb" class="orb idle" data-state="idle">
+          <span class="orb-ring"></span>
+          <span class="orb-core"></span>
+        </div>
+        <p id="status" class="status">待命</p>
+        <p id="transcript" class="transcript" hidden></p>
+        <p id="reply" class="reply">按住下方按钮开始。</p>
+      </section>
+
+      <section class="controls">
+        <button
+          id="holdBtn"
+          class="hold"
+          type="button"
+          aria-pressed="false"
+          aria-label="按住说话"
+        >
+          <span class="hold-label">按住说话</span>
+        </button>
+        <form id="textForm" class="text-form">
+          <label class="sr-only" for="textInput">打字给 Charm</label>
+          <input
+            id="textInput"
+            type="text"
+            enterkeyhint="send"
+            autocomplete="off"
+            placeholder="或打字…"
+          />
+          <button type="submit" class="send">发送</button>
+        </form>
+      </section>
+
+      <section id="approvals" class="approvals" hidden>
+        <h2>待确认</h2>
+        <ul id="approvalList"></ul>
+      </section>
+
+      <details class="settings">
+        <summary>设置</summary>
+        <label>
+          用户 ID
+          <input id="userId" type="text" value="demo" spellcheck="false" />
+        </label>
+        <label>
+          API 地址
+          <input id="apiBase" type="url" value="" placeholder="同域（默认）" />
+        </label>
+        <p id="healthLine" class="health">检查服务中…</p>
+      </details>
+    </main>
+
+    <audio id="player" preload="auto"></audio>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

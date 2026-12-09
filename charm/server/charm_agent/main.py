@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import approvals
@@ -14,10 +17,20 @@ from .connectors import apply_allowed
 from .deepseek import DeepSeekClient, DeepSeekError
 from .workspace import UserWorkspace, require_user_id
 
+WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+
 app = FastAPI(
     title="Charm Cloud Agent",
     version="0.1.0",
     description="Muse Charm–style personal agent runtime powered by DeepSeek (minimal).",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -187,3 +200,8 @@ async def tts_get(
     except DeepSeekError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
     return Response(content=audio, media_type="audio/wav")
+
+
+# Mobile web shell (假 Charm). Mount last so /v1 and /docs stay on the API.
+if WEB_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
