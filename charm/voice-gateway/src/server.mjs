@@ -189,13 +189,26 @@ async function handleTurn(ws, session, userKey, transcript) {
   }
 }
 
+/**
+ * Parse the machine-instruction lines the model appends to a reply.
+ *
+ * The same syntax is parsed by the app (`charm/app/lib/agent.mjs`). The list of
+ * names cannot be shared at runtime — separate deployments — but it must never
+ * drift: a name one side knows and the other does not gets silently stored as
+ * something else. `test/actions.test.mjs` here and its counterpart in the app
+ * assert the same set of names for that reason.
+ */
+const ACTION_RE =
+  /\[\[ACTION:(notes_write|reminders_add|memory_append|calendar_add|reminder_schedule)\|([^\]]*)\]\]/g;
+
 function extractActions(text) {
-  const re = /\[\[ACTION:(notes_write|reminders_add|memory_append)\|([^\]]*)\]\]/g;
   const actions = [];
   let m;
+  const re = new RegExp(ACTION_RE.source, "g");
   while ((m = re.exec(text))) {
     const [, name, rest] = m;
     const parts = rest.split("|");
+
     if (name === "notes_write") {
       actions.push({
         name,
@@ -208,16 +221,34 @@ function extractActions(text) {
         payload: { text: parts[0] || "", when: parts[1] || "" },
         summary: `提醒：${parts[0] || ""} (${parts[1] || "未指定时间"})`,
       });
-    } else {
+    } else if (name === "memory_append") {
       actions.push({
         name,
         payload: { line: parts[0] || "" },
         summary: `写入记忆：${parts[0] || ""}`,
       });
+    } else if (name === "calendar_add") {
+      actions.push({
+        name,
+        payload: {
+          summary: parts[0] || "日程",
+          when: parts[1] || "",
+          location: parts[2] || "",
+        },
+        summary: `加日程：${parts[0] || ""}${parts[1] ? `（${parts[1]}）` : ""}`,
+      });
+    } else if (name === "reminder_schedule") {
+      actions.push({
+        name,
+        payload: { match: parts[0] || "", when: parts[1] || "" },
+        summary: `给「${parts[0] || ""}」定时间：${parts[1] || ""}`,
+      });
     }
   }
-  return { text: text.replace(re, "").trim(), actions };
+  return { text: text.replace(ACTION_RE, "").trim(), actions };
 }
+
+export { extractActions, ACTION_RE };
 
 const encoder = createDownlinkEncoder();
 
@@ -266,10 +297,12 @@ function contextPrompt(profile, memory, calendar = "", mail = "", reminders = ""
   [[ACTION:reminders_add|内容|时间]]
   [[ACTION:memory_append|一句话]]
   [[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]
+  [[ACTION:reminder_schedule|提醒原文|时间]]
 - memory_append 只写一条长期有用的事实（不超过 24 字）；寒暄和一次性请求不要写。
 - calendar_add 的时间优先写成 YYYY-MM-DD HH:MM；用户只说「明天」「周五」也可以照原话写。
 - reminders_add 的时间照原话写即可（「明天下午三点」「周五晚上」都认）；「晚点」「有空的时候」这种要先问清。
 - 用户说要反复提醒（「每天八点」「每个工作日九点」「每周一三五」「每月15号」）时，原样写进时间，系统存成一条重复提醒，不要拆成多条。
+- 想给一条没有时间的旧提醒补时间（「买菜那件定在周六上午」）用 reminder_schedule，第一个字段要能和那条原文对上。
 - 用户问日程时看下面「最近日程」，不要编造。
 - 邮件只能读：拿不到正文，也不能回复、删除或标记已读。用户要发信时说明做不到。
 - 这些写入要用户确认后才生效，不要说你已经写好了。
@@ -495,20 +528,22 @@ async function announceDueReminders(ws, session) {
   try {
     for (const reminder of due) {
       if (session.abortGen !== gen) break;
-      // speakChunks sends sentence_start itself; sending it here too would
-      // duplicate the subtitle and synthesise the audio twice.
-      const line = `提醒你：${String(reminder.text || "").slice(0, 120)}`;
-      await speakChunks(ws, session, [line]);
-      log("announced reminder", reminder.id);
 
-      // Keep it open so "好了 / 做完了" can close it. Only the most recent one is
-      // remembered: a stack of pending questions is worse than one.
+      // Record it before speaking: the user often answers while we are still
+      // talking, and if this were set afterwards that answer would be lost.
+      // Only the most recent one is kept — a stack of open questions is worse.
       session.openReminder = {
         id: reminder.id,
         text: String(reminder.text || ""),
         repeatLabel: reminder.repeatLabel || "",
         at: Date.now(),
       };
+
+      // speakChunks sends sentence_start itself; sending it here too would
+      // duplicate the subtitle and synthesise the audio twice.
+      const line = `提醒你：${String(reminder.text || "").slice(0, 120)}`;
+      await speakChunks(ws, session, [line]);
+      log("announced reminder", reminder.id);
     }
 
     // A single light invitation, not a question: at the moment it rings the

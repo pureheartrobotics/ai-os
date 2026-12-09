@@ -22,6 +22,7 @@ const {
   completeReminder,
   listUntimedReminders,
   listUpcomingReminders,
+  scheduleReminder,
 } = await import("../lib/reminders.mjs");
 
 const KEY = "prod_reminder_test";
@@ -217,6 +218,56 @@ test("a reminder with no time never gets a repeat rule", async () => {
   const created = await addReminder(KEY, { text: "读书", when: "每天有空的时候" });
   assert.equal(created.dueAt, null);
   assert.equal(created.repeat, null);
+});
+
+test("scheduling gives an untimed reminder a real time", async () => {
+  const created = await addReminder(KEY, { text: "去银行开卡", when: "有空的时候" });
+  assert.equal(created.dueAt, null);
+
+  const now = new Date("2026-12-09T02:00:00.000Z");
+  const result = await scheduleReminder(KEY, { match: "去银行开卡", when: "周六上午十点", now });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.reminder.dueAt, "2026-12-12T02:00:00.000Z"); // Sat 10:00 local
+
+  // It must now be claimable like any other timed reminder.
+  const due = await claimDueReminders(KEY, { now: new Date("2026-12-12T02:00:30.000Z") });
+  assert.ok(due.find((r) => r.id === created.id), "a scheduled reminder must ring");
+});
+
+test("scheduling refuses when the phrasing still has no time", async () => {
+  await addReminder(KEY, { text: "整理照片", when: "有空的时候" });
+  const result = await scheduleReminder(KEY, { match: "整理照片", when: "改天吧" });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "unparsed-time");
+});
+
+test("scheduling refuses when two reminders match", async () => {
+  await addReminder(KEY, { text: "买牛奶", when: "有空的时候" });
+  await addReminder(KEY, { text: "买牛奶和面包", when: "有空的时候" });
+
+  const result = await scheduleReminder(KEY, { match: "买牛奶", when: "明天九点" });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "ambiguous");
+  assert.ok(result.candidates.length >= 2, "the caller needs the choices to ask about");
+});
+
+test("scheduling refuses when nothing matches", async () => {
+  const result = await scheduleReminder(KEY, { match: "完全不存在的事", when: "明天九点" });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "no-match");
+});
+
+test("a scheduled reminder can repeat", async () => {
+  const created = await addReminder(KEY, { text: "浇花", when: "有空的时候" });
+  const now = new Date("2026-12-09T02:00:00.000Z");
+  const result = await scheduleReminder(KEY, { match: "浇花", when: "每天八点", now });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.reminder.repeatLabel, "每天");
+
+  const due = await claimDueReminders(KEY, { now: new Date("2026-12-10T00:00:30.000Z") });
+  const hit = due.find((r) => r.id === created.id);
+  assert.ok(hit, "a repeating scheduled reminder must ring");
+  assert.ok(hit.nextDueAt, "and it must advance afterwards");
 });
 
 test("monthly keeps the clock separate from the day of month", async () => {

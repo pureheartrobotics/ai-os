@@ -282,6 +282,98 @@ export async function listUntimedReminders(userKey, { limit = 20 } = {}) {
 }
 
 /**
+ * Give an existing, untimed reminder a real time so it can ring.
+ *
+ * Matching is deliberately conservative: the user (or the model relaying them)
+ * names the reminder in words, and we only act when exactly one untimed reminder
+ * matches. Two candidates means we ask instead of guessing, because scheduling
+ * the wrong reminder makes it ring at a time nobody asked for.
+ *
+ * @returns {{ ok: boolean, reason?: string, reminder?: object, candidates?: string[] }}
+ */
+export async function scheduleReminder(userKey, { match, when, offsetMinutes = 480, now = new Date() } = {}) {
+  const wanted = String(match || "").trim();
+  const whenText = String(when || "").trim();
+  if (!whenText) return { ok: false, reason: "missing-time" };
+
+  const resolved = resolveWhen(whenText, { now, offsetMinutes });
+  const rule = parseRecurrence(whenText);
+  const first = resolved ? resolved : firstOccurrenceForRepeat(whenText, rule, { now, offsetMinutes });
+  if (!first) return { ok: false, reason: "unparsed-time", when: whenText };
+
+  const untimed = await listUntimedReminders(userKey, { limit: 50 });
+  if (!untimed.length) return { ok: false, reason: "no-untimed-reminders" };
+
+  const matches = wanted ? pickMatches(untimed, wanted) : untimed;
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      reason: "no-match",
+      candidates: untimed.map((r) => r.text),
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      reason: "ambiguous",
+      candidates: matches.map((r) => r.text),
+    };
+  }
+
+  const target = matches[0];
+  const repeatRule = rule ? JSON.stringify(rule) : null;
+  const rows = await sql(
+    `update charm_reminders
+     set when_text = $3, due_at = $4, repeat_rule = $5::jsonb, notified_at = null
+     where id = $2 and user_key = $1 and due_at is null and done = false
+     returning id, text, when_text as "whenText", due_at as "dueAt"`,
+    [userKey, target.id, whenText, first.iso, repeatRule]
+  );
+  if (!rows.length) return { ok: false, reason: "already-scheduled" };
+
+  return {
+    ok: true,
+    reminder: {
+      ...rows[0],
+      // pg hands timestamptz back as a Date; callers compare ISO strings.
+      dueAt: toIsoString(rows[0].dueAt),
+      repeat: rule,
+      repeatLabel: describeRecurrence(rule),
+    },
+  };
+}
+
+/** Loose textual match, biased towards substring containment over overlap. */
+function pickMatches(list, wanted) {
+  const needle = String(wanted).toLowerCase().replace(/\s+/g, "");
+  const contains = list.filter((r) =>
+    String(r.text).toLowerCase().replace(/\s+/g, "").includes(needle)
+  );
+  if (contains.length) return contains;
+
+  // Fall back to character overlap, which handles "买菜那件事" vs "买菜".
+  const scored = list
+    .map((r) => ({ r, score: overlapRatio(needle, String(r.text).toLowerCase()) }))
+    .filter((item) => item.score >= 0.5)
+    .sort((a, b) => b.score - a.score);
+  if (!scored.length) return [];
+  const best = scored[0].score;
+  return scored.filter((item) => item.score >= best - 0.01).map((item) => item.r);
+}
+
+function overlapRatio(a, b) {
+  if (!a || !b) return 0;
+  const setA = new Set();
+  for (let i = 0; i < a.length - 1; i++) setA.add(a.slice(i, i + 2));
+  const setB = new Set();
+  for (let i = 0; i < b.length - 1; i++) setB.add(b.slice(i, i + 2));
+  if (!setA.size || !setB.size) return a === b ? 1 : 0;
+  let shared = 0;
+  for (const g of setA) if (setB.has(g)) shared += 1;
+  return shared / Math.min(setA.size, setB.size);
+}
+
+/**
  * Mark a reminder as done.
  *
  * Two guards, both deliberate:

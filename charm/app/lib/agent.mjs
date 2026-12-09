@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
-import { addReminder, listUntimedReminders, listUpcomingReminders } from "./reminders.mjs";
+import { addReminder, listUntimedReminders, listUpcomingReminders, scheduleReminder } from "./reminders.mjs";
 import { cachedSummary, mailConfig, mailPromptSection, wantsMail } from "./mail.mjs";
 import {
   buildDistillMessages,
@@ -181,10 +181,12 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
   [[ACTION:reminders_add|内容|时间]]
   [[ACTION:memory_append|一句话]]
   [[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]
+  [[ACTION:reminder_schedule|提醒原文|YYYY-MM-DD HH:MM]]
 - memory_append 只写一条长期有用的事实（不超过 24 字），不要把整句话抄进去；寒暄、一次性请求不要写。
 - calendar_add 的时间优先写成 YYYY-MM-DD HH:MM（24 小时制）；用户只说「明天」「周五」也可以照原话写。
 - reminders_add 的时间照原话写即可（「明天下午三点」「周五晚上」都认），但「晚点」「有空的时候」这种系统无法解析，要先问清具体时间。
 - 用户说要**反复**提醒（「每天八点叫我」「每个工作日九点」「每周一三五」「每月15号」）时，把这种说法原样写进时间，系统会存成一条重复提醒；不要拆成多条一次性提醒。
+- 若用户想给某条**没有时间的旧提醒**补上时间（例如「买菜那件定在周六上午」），用 reminder_schedule，第一个字段要能与那条提醒的原文对上。
 - 用户问日程时直接看下面「最近日程」，不要编造。
 - 邮件只能读：你拿不到正文，也**不能回复、删除或标记已读**。用户要发信时说明现在做不到。
 - 不要假装已经完成尚未确认的写入。
@@ -195,7 +197,7 @@ ${memorySection}${calendarSection}${reminderSection}${mailSection}`;
 }
 
 const ACTION_RE =
-  /\[\[ACTION:(notes_write|reminders_add|memory_append|calendar_add)\|([^\]]*)\]\]/g;
+  /\[\[ACTION:(notes_write|reminders_add|memory_append|calendar_add|reminder_schedule)\|([^\]]*)\]\]/g;
 
 /** Which stored connector each action writes to. */
 const CONNECTOR_FOR = {
@@ -203,6 +205,8 @@ const CONNECTOR_FOR = {
   reminders_add: { connector: "reminders", action: "add" },
   memory_append: { connector: "memory", action: "append" },
   calendar_add: { connector: "calendar", action: "add" },
+  // Give an existing, untimed reminder a real time so it can ring.
+  reminder_schedule: { connector: "reminders", action: "schedule" },
 };
 
 export function stripActions(text) {
@@ -244,6 +248,14 @@ export function parseActions(text) {
           location: parts[2] || "",
         },
         summary: `加日程：${parts[0] || ""}${when ? `（${when}）` : ""}`,
+      });
+    } else if (name === "reminder_schedule") {
+      const match = parts[0] || "";
+      const when = parts[1] || "";
+      out.push({
+        name,
+        payload: { match, when },
+        summary: `给「${match}」定时间：${when || "未指定"}`,
       });
     }
   }
@@ -513,6 +525,17 @@ async function applyApproval(userKey, item) {
       when: String(payload.when || ""),
     });
     return { ok: true, reminder };
+  }
+  if (item.connector === "reminders" && item.action === "schedule") {
+    // Give an existing untimed reminder a real time. This is how "有空的时候"
+    // becomes something that can actually ring.
+    const result = await scheduleReminder(userKey, {
+      match: String(payload.match || ""),
+      when: String(payload.when || ""),
+    });
+    return result.ok
+      ? { ok: true, reminder: result.reminder }
+      : { ok: false, reason: result.reason, candidates: result.candidates };
   }
   if (item.connector === "calendar" && item.action === "add") {
     const summary = String(payload.summary || "日程").slice(0, 200);
