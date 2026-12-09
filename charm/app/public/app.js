@@ -20,17 +20,11 @@ const textInput = $("textInput");
 const approvalSection = $("approvals");
 const approvalList = $("approvalList");
 const healthLine = $("healthLine");
+const viewerLine = $("viewerLine");
 const player = $("player");
-const userIdInput = $("userId");
-const apiBaseInput = $("apiBase");
 
 function apiBase() {
-  const raw = (apiBaseInput.value || "").trim().replace(/\/$/, "");
-  return raw || window.location.origin;
-}
-
-function userId() {
-  return (userIdInput.value || "demo").trim() || "demo";
+  return window.location.origin;
 }
 
 function setMood(mood, label) {
@@ -43,6 +37,11 @@ function setBusy(busy) {
   state.busy = busy;
   holdBtn.disabled = busy;
   textInput.disabled = busy;
+}
+
+function detailMessage(data, fallback) {
+  if (typeof data?.detail === "string") return data.detail;
+  return fallback;
 }
 
 async function refreshHealth() {
@@ -61,9 +60,28 @@ async function refreshHealth() {
   }
 }
 
+async function refreshViewer() {
+  try {
+    const res = await fetch(`${apiBase()}/v1/me`, { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      viewerLine.textContent = "需要登录 Cursor 后才能使用";
+      viewerLine.className = "health bad";
+      return;
+    }
+    const label = data.name || data.email || "已登录";
+    const note = data.simulated ? "（本地模拟身份）" : "";
+    viewerLine.textContent = `登录身份：${label}${note}`;
+    viewerLine.className = "health ok";
+  } catch (err) {
+    viewerLine.textContent = `身份检查失败：${err.message || err}`;
+    viewerLine.className = "health bad";
+  }
+}
+
 async function refreshApprovals() {
   try {
-    const res = await fetch(`${apiBase()}/v1/users/${encodeURIComponent(userId())}/approvals`);
+    const res = await fetch(`${apiBase()}/v1/me/approvals`, { cache: "no-store" });
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
     const pending = data.pending || [];
@@ -103,14 +121,16 @@ async function decideApproval(id, allow) {
   setMood("thinking", "确认中");
   try {
     const res = await fetch(
-      `${apiBase()}/v1/users/${encodeURIComponent(userId())}/approvals/${encodeURIComponent(id)}`,
+      `${apiBase()}/v1/me/approvals/${encodeURIComponent(id)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ allow }),
+        cache: "no-store",
       }
     );
-    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(detailMessage(data, res.statusText));
     replyEl.textContent = allow ? "已确认。" : "已拒绝。";
     await refreshApprovals();
     setMood("idle", "待命");
@@ -141,16 +161,14 @@ async function sendText(text) {
   transcriptEl.textContent = trimmed;
   replyEl.textContent = "…";
   try {
-    const res = await fetch(
-      `${apiBase()}/v1/users/${encodeURIComponent(userId())}/chat`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: trimmed, speak: true }),
-      }
-    );
+    const res = await fetch(`${apiBase()}/v1/me/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: trimmed, speak: true }),
+      cache: "no-store",
+    });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || res.statusText);
+    if (!res.ok) throw new Error(detailMessage(data, res.statusText));
     replyEl.textContent = data.reply || "（没有回复）";
     await refreshApprovals();
     if (data.audio_wav_base64) playWavBase64(data.audio_wav_base64);
@@ -164,7 +182,6 @@ async function sendText(text) {
 }
 
 function encodeWav(float32Arrays, inputSampleRate) {
-  // Downsample to 16 kHz mono PCM16
   const targetRate = 16000;
   const merged = mergeBuffers(float32Arrays);
   const down = downsample(merged, inputSampleRate, targetRate);
@@ -251,7 +268,6 @@ async function startRecording() {
   state.audioContext = new AudioContext();
   state.sampleRate = state.audioContext.sampleRate;
   const source = state.audioContext.createMediaStreamSource(state.mediaStream);
-  // ScriptProcessor is deprecated but widely available for a thin prototype.
   const processor = state.audioContext.createScriptProcessor(4096, 1, 1);
   state.chunks = [];
   processor.onaudioprocess = (e) => {
@@ -300,12 +316,13 @@ async function stopRecordingAndSend() {
   try {
     const form = new FormData();
     form.append("file", wav, "speech.wav");
-    const res = await fetch(
-      `${apiBase()}/v1/users/${encodeURIComponent(userId())}/voice?speak=true`,
-      { method: "POST", body: form }
-    );
+    const res = await fetch(`${apiBase()}/v1/me/voice?speak=true`, {
+      method: "POST",
+      body: form,
+      cache: "no-store",
+    });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || res.statusText);
+    if (!res.ok) throw new Error(detailMessage(data, res.statusText));
     transcriptEl.textContent = data.transcript || "";
     replyEl.textContent = data.reply || "（没有回复）";
     await refreshApprovals();
@@ -343,21 +360,8 @@ textForm.addEventListener("submit", (e) => {
   sendText(text);
 });
 
-userIdInput.addEventListener("change", () => {
-  localStorage.setItem("charm.userId", userIdInput.value);
-  refreshApprovals();
-});
-apiBaseInput.addEventListener("change", () => {
-  localStorage.setItem("charm.apiBase", apiBaseInput.value);
-  refreshHealth();
-});
-
-const savedUser = localStorage.getItem("charm.userId");
-const savedBase = localStorage.getItem("charm.apiBase");
-if (savedUser) userIdInput.value = savedUser;
-if (savedBase) apiBaseInput.value = savedBase;
-
 bindHold();
 refreshHealth();
+refreshViewer();
 refreshApprovals();
 setMood("idle", "待命");

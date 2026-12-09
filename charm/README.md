@@ -26,7 +26,7 @@
 
 发布目录是 [`charm/app`](app/)（手机壳 + 同进程 API）。绑定密钥名：`DEEPSEEK_API_KEY`（在 Grok Build / Secrets 里填，不要贴到聊天）。
 
-未绑 Key 时是**样例模式**，界面和按住说话流程仍可点；绑好 Key 后走真实 DeepSeek。
+数据按 **Cursor 登录身份**隔离（`/v1/me/*`），并有对话/语音频率与体积上限。未绑 Key 时是**样例模式**；绑好 Key 并发布后走真实 DeepSeek。
 
 ## 开发者本机（可选）
 
