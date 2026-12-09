@@ -1,5 +1,6 @@
 import { WebSocketServer } from "ws";
 import { EnergyVad } from "./vad.mjs";
+import { AudioPacer, isEcho, rememberSpoken } from "./speech.mjs";
 import {
   ActionFilter,
   SentenceSplitter,
@@ -211,10 +212,9 @@ async function speakChunks(ws, session, sentences) {
     }
     const pcm16k = resamplePcm16(pcm, 24000, 16000);
     const pcm24k = resamplePcm16(pcm16k, 16000, 24000);
-    for (const frame of encoder.frames(pcm24k)) {
-      sendAudio(ws, frame);
-    }
-    session.spokenChars += sentence.length;
+    rememberSpoken(session.spokenLog, sentence);
+    // Real-time pacing keeps our speaking window honest, so the VAD can ignore itself.
+    await session.pacer.play(encoder.frames(pcm24k));
   }
 }
 
@@ -263,10 +263,11 @@ wss.on("connection", (ws, req) => {
     vad: VAD_ENABLED ? new EnergyVad() : null,
     vadDelimited: false,
     busy: false,
+    spokenLog: [],
+    pacer: new AudioPacer({ frameMs: 60, tailMs: 280, send: (frame) => sendAudio(ws, frame) }),
     frames: 0,
-    spokenChars: 0,
-    lastReply: "",
     aborted: false,
+    echoDropped: 0,
   };
 
   log("connected", deviceId, "->", userKey);
@@ -282,15 +283,20 @@ wss.on("connection", (ws, req) => {
 
         if (session.vad && framePcm.length) {
           const { event, pcm } = session.vad.push(framePcm);
+          const speaking = session.busy || session.pacer.isSpeaking();
           if (event === "start") {
-            if (session.busy) {
-              // Do not listen into our own playback.
+            if (speaking) {
+              // Half duplex: never listen into our own playback.
               session.vad.reset();
+              session.echoDropped += 1;
             } else {
               log("speech start", deviceId);
             }
           } else if (event === "end") {
-            if (!session.busy && pcm && pcm.length) {
+            if (speaking) {
+              session.vad.reset();
+              session.echoDropped += 1;
+            } else if (pcm && pcm.length) {
               session.decoder = createUplinkDecoder();
               session.frames = 0;
               session.vadDelimited = true;
@@ -350,10 +356,9 @@ wss.on("connection", (ws, req) => {
   ws.on("error", (e) => log("socket error", e.message));
 });
 
-let abortGeneration = 0;
 async function abortSpeaking(ws, session) {
-  abortGeneration += 1;
   session.aborted = true;
+  session.pacer?.stop();
   sendJson(ws, { session_id: session.id, type: "tts", state: "stop" });
 }
 
@@ -390,6 +395,14 @@ async function startTurn(ws, session, pcm) {
     if (!transcript) {
       sendJson(ws, { session_id: session.id, type: "stt", text: "" });
       await speakChunks(ws, session, ["我没听清，再说一遍好吗？"]);
+      return;
+    }
+
+    if (isEcho(transcript, session.spokenLog.map((item) => item.text))) {
+      // The microphone picked up our own voice; ignore it silently.
+      log("echo dropped:", transcript);
+      session.echoDropped += 1;
+      sendJson(ws, { session_id: session.id, type: "stt", text: "" });
       return;
     }
 

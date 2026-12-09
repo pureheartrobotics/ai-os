@@ -231,6 +231,98 @@ test("gateway ends the turn by itself when the device never sends stop", async (
   ws.close();
 });
 
+test("gateway ignores its own words coming back through the microphone", async (t) => {
+  const mockPort = MOCK_PORT + 4;
+  const gwPort = GATEWAY_PORT + 4;
+  let chatCalls = 0;
+  let asrCalls = 0;
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, `http://127.0.0.1:${mockPort}`);
+    for await (const _ of req) {
+      /* drain */
+    }
+    if (url.pathname === "/v1/tools/asr") {
+      asrCalls += 1;
+      const text = asrCalls === 1 ? "帮我看看明天天气" : "明天是晴天记得带伞";
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ text }));
+      return;
+    }
+    if (url.pathname === "/chat/completions") {
+      chatCalls += 1;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "明天是晴天，记得带伞。" } }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    if (url.pathname === "/v1/tools/tts") {
+      res.writeHead(200);
+      res.end(pcm16(Array.from({ length: 1440 }, () => 0)));
+      return;
+    }
+    if (url.pathname === "/api/internal/voice") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ profile: "# p", memory: "# m", allowed: true, pending: [] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.listen(mockPort);
+  await once(server, "listening");
+
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({
+      PORT: String(gwPort),
+      DEEPSEEK_BASE_URL: `http://127.0.0.1:${mockPort}`,
+      CHARM_API_BASE: `http://127.0.0.1:${mockPort}`,
+    }),
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    server.close();
+  });
+  await waitForPort(gwPort);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${gwPort}/xiaozhi/v1/`, {
+    headers: { Authorization: "Bearer device-token", "Device-Id": "aa:bb:cc:dd:ee:02" },
+  });
+  await once(ws, "open");
+  const messages = [];
+  ws.on("message", (data, isBinary) => {
+    if (!isBinary) messages.push(JSON.parse(data.toString()));
+  });
+
+  ws.send(JSON.stringify({ type: "hello", version: 1, transport: "websocket" }));
+  await waitFor(() => messages.some((m) => m.type === "hello"));
+  ws.send(JSON.stringify({ type: "listen", state: "start" }));
+
+  const encoder = createUplinkEncoder();
+  const speak = (amplitude, samples) => {
+    const pcm = pcm16(Array.from({ length: samples }, (_, i) => Math.round(amplitude * Math.sin(i / 7))));
+    for (const frame of encoder.frames(pcm)) ws.send(frame, { binary: true });
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  speak(7000, 9600);
+  speak(0, 16000);
+  await waitFor(() => asrCalls === 1 && messages.some((m) => m.type === "tts" && m.state === "stop"), 25000);
+
+  // Second utterance is our own reply leaking back in.
+  await wait(600);
+  speak(7000, 9600);
+  speak(0, 16000);
+
+  await waitFor(() => asrCalls >= 2, 25000);
+  await wait(1200);
+
+  assert.equal(chatCalls, 1, "the echoed sentence must not reach the model again");
+
+  ws.close();
+});
+
 async function waitForPort(port, timeoutMs = 10000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
