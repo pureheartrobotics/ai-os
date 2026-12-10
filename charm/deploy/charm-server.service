@@ -41,7 +41,9 @@ ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 LockPersonality=true
-MemoryDenyWriteExecute=true
+# Deliberately NOT MemoryDenyWriteExecute: V8's JIT writes executable pages, and
+# with it set node fails to start. It is the one common hardening flag that is
+# incompatible with Node, and a service that cannot boot protects nothing.
 # 2 vCPU box: leave headroom for Postgres and the gateway.
 MemoryMax=1200M
 

@@ -37,7 +37,7 @@ ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 LockPersonality=true
-MemoryDenyWriteExecute=true
+# See the note in charm-server.service: this flag breaks V8's JIT.
 MemoryMax=800M
 
 KillSignal=SIGTERM

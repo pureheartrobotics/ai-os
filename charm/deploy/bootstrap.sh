@@ -26,16 +26,118 @@ fi
 
 # ---------- 1. 系统依赖 ----------
 say "系统依赖"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq nodejs postgresql caddy tar rsync
 
-NODE_MAJOR="$(node -v | sed 's/^v\([0-9]*\).*/\1/')"
-if [[ "${NODE_MAJOR:-0}" -lt 20 ]]; then
-	warn "Node 版本是 $(node -v)，需要 ≥ 20。请先装 NodeSource 源再重跑本脚本。"
+# Two families, detected rather than assumed: the hosted-style guides are
+# Debian-based, but Alibaba Cloud Linux is RHEL-based and has neither `apt`
+# nor `caddy` in its default repos.
+if command -v dnf >/dev/null 2>&1; then
+	PKG=dnf
+elif command -v yum >/dev/null 2>&1; then
+	PKG=yum
+elif command -v apt-get >/dev/null 2>&1; then
+	PKG=apt
+else
+	warn "认不出包管理器（没有 dnf/yum/apt），无法自动安装"
+	exit 1
+fi
+echo "包管理器: $PKG"
+
+install_pkgs() {
+	case "$PKG" in
+	dnf|yum)
+		"$PKG" install -y -q "$@" >/dev/null
+		;;
+	apt)
+		export DEBIAN_FRONTEND=noninteractive
+		apt-get update -qq
+		apt-get install -y -qq "$@"
+		;;
+	esac
+}
+
+install_pkgs tar rsync curl ca-certificates
+
+# `sudo` and `cronie` are not guaranteed on a minimal RHEL-family image, but the
+# script relies on both (`sudo -u postgres`, `crontab -u`).
+install_pkgs sudo 2>/dev/null || true
+
+# ---------- Node ≥ 20 ----------
+need_node() {
+	command -v node >/dev/null 2>&1 || return 0
+	local major
+	major="$(node -v | sed 's/^v\([0-9]*\).*/\1/')"
+	[[ "${major:-0}" -lt 20 ]]
+}
+
+if need_node; then
+	say "安装 Node 20（系统自带的低于 v20）"
+	# Official static build, not a third-party repo: on an unfamiliar RHEL-family
+	# image (Alibaba Cloud Linux is one) a distro repo may not exist, and the
+	# tarball needs nothing but curl and tar, both already installed above.
+	NODE_VER="${CHARM_NODE_VERSION:-v20.18.1}"
+	arch="$(uname -m)"
+	case "$arch" in
+	x86_64) node_arch=x64 ;;
+	aarch64|arm64) node_arch=arm64 ;;
+	*) node_arch="" ;;
+	esac
+
+	if [[ -n "$node_arch" ]]; then
+		node_tar="node-${NODE_VER}-linux-${node_arch}.tar.xz"
+		if curl -fsSL --max-time 180 "https://nodejs.org/dist/${NODE_VER}/${node_tar}" -o "/tmp/$node_tar"; then
+			tar -xJf "/tmp/$node_tar" -C /usr/local --strip-components=1 \
+				--exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
+			rm -f "/tmp/$node_tar"
+			echo "已安装 Node ${NODE_VER} 到 /usr/local"
+		else
+			warn "Node 官方包下载失败"
+		fi
+	fi
+
+	# Only if the tarball route failed: distro repos, which may be older but are
+	# better than no node at all.
+	if need_node; then
+		warn "回退到发行版软件源"
+		install_pkgs nodejs npm 2>/dev/null || install_pkgs nodejs 2>/dev/null || true
+	fi
+fi
+
+if need_node; then
+	warn "Node 仍低于 v20（当前 $(node -v 2>/dev/null || echo 未安装)），请手工安装后重跑"
 	exit 1
 fi
 echo "node $(node -v)"
+
+# ---------- PostgreSQL ----------
+say "PostgreSQL"
+case "$PKG" in
+dnf|yum)
+	install_pkgs postgresql-server postgresql
+	# RHEL-family packages ship an empty data directory; the cluster must be
+	# created before the service can start.
+	if [[ ! -d /var/lib/pgsql/data/base ]]; then
+		/usr/bin/postgresql-setup --initdb >/dev/null 2>&1 || \
+			/usr/bin/postgresql-setup initdb >/dev/null 2>&1 || true
+	fi
+	systemctl enable --now postgresql >/dev/null
+	;;
+apt)
+	install_pkgs postgresql
+	systemctl enable --now postgresql >/dev/null
+	;;
+esac
+
+# Wait for the socket rather than assuming it is up: on a fresh RHEL-family
+# box the first start initialises the cluster and takes several seconds.
+for _ in $(seq 1 30); do
+	sudo -u postgres psql -tAc 'select 1' >/dev/null 2>&1 && break
+	sleep 1
+done
+if ! sudo -u postgres psql -tAc 'select 1' >/dev/null 2>&1; then
+	warn "PostgreSQL 没起来，看 journalctl -u postgresql -n 40"
+	exit 1
+fi
+echo "postgresql 就绪"
 
 # ---------- 2. 服务账号 ----------
 say "服务账号"
@@ -73,6 +175,28 @@ fi
 
 # ---------- 4. 源代码 ----------
 say "源代码"
+# Three ways to get the code here, in order of preference:
+#   SRC_TAR=/path/to.tar.gz   a package you uploaded
+#   (nothing)                 the machine downloads a public repo tarball itself
+#   both absent + no network  fail with a clear message
+# The self-download path is what makes a one-line install possible from a VNC
+# console, where getting a file in is the awkward part.
+REPO_TARBALL="${CHARM_REPO_TARBALL:-https://codeload.github.com/pureheartrobotics/ai-os/tar.gz/refs/heads/${CHARM_REF:-main}}"
+
+if [[ -z "$SRC_TAR" ]]; then
+	say "从仓库下载（$CHARM_REF）"
+	TMP_DL="$(mktemp -d)"
+	if curl -fsSL --max-time 120 "$REPO_TARBALL" -o "$TMP_DL/src.tar.gz"; then
+		SRC_TAR="$TMP_DL/src.tar.gz"
+		echo "已下载 $(du -h "$SRC_TAR" | cut -f1)"
+	else
+		warn "下载失败：$REPO_TARBALL"
+		warn "可改用：先上传 tar，再 SRC_TAR=/path/to.tar.gz 重跑"
+		rm -rf "$TMP_DL"
+		exit 1
+	fi
+fi
+
 if [[ -n "$SRC_TAR" ]]; then
 	if [[ ! -f "$SRC_TAR" ]]; then
 		warn "找不到 $SRC_TAR"
@@ -171,52 +295,156 @@ else
 	warn "voice-gateway /health 失败"
 fi
 
-# ---------- 7. Caddy ----------
+# ---------- 6.5 SELinux 与防火墙 ----------
+# RHEL-family boxes ship both enabled, and they fail in ways that look like
+# application bugs: the unit is "running" but a reverse proxy gets 502, or the
+# port is bound but unreachable.
+say "SELinux / 防火墙"
+
+if command -v getenforce >/dev/null 2>&1 && [[ "$(getenforce)" != "Disabled" ]]; then
+	echo "SELinux: $(getenforce)"
+	# Caddy proxying to 127.0.0.1 is a network connect from the httpd domain,
+	# which SELinux denies by default. Without this the site returns 502.
+	if command -v setsebool >/dev/null 2>&1; then
+		setsebool -P httpd_can_network_connect 1 2>/dev/null \
+			&& echo "已允许 httpd 域发起网络连接（反向代理需要）" \
+			|| warn "setsebool 失败；若后续 502，请手工执行 setsebool -P httpd_can_network_connect 1"
+	fi
+else
+	echo "SELinux: 未启用"
+fi
+
+if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
+	if [[ -n "$DOMAIN" ]]; then
+		# Only open what a public site needs. 8787/8790 stay closed: they listen
+		# on loopback and opening them would add nothing but scanners.
+		firewall-cmd --permanent --add-service=http >/dev/null 2>&1 || true
+		firewall-cmd --permanent --add-service=https >/dev/null 2>&1 || true
+		firewall-cmd --reload >/dev/null 2>&1 || true
+		echo "firewalld: 已放行 80/443"
+	else
+		echo "firewalld: 保持关闭（未配置域名，服务只在 127.0.0.1）"
+	fi
+else
+	echo "firewalld: 未运行"
+fi
+
+# ---------- 7. Caddy（可选）----------
+# Only needed to serve the web shell over a domain. Without a domain this is
+# skipped entirely: the app stays on 127.0.0.1 and nothing is exposed.
 if [[ -n "$DOMAIN" ]]; then
 	say "Caddy（$DOMAIN）"
-	install -d -m 755 /var/log/caddy
-	chown caddy:caddy /var/log/caddy 2>/dev/null || true
-	sed "s/<你的域名>/$DOMAIN/" "$APP_DIR/charm/deploy/Caddyfile" >/etc/caddy/Caddyfile
-	if caddy validate --config /etc/caddy/Caddyfile 2>/dev/null; then
-		echo "Caddyfile 校验通过"
-		systemctl reload caddy || systemctl restart caddy
-		echo "证书申请中，几十秒后试：curl -I https://$DOMAIN/"
-	else
-		warn "Caddyfile 校验失败，未重载。原文件保留在 /etc/caddy/Caddyfile"
+	if ! command -v caddy >/dev/null 2>&1; then
+		case "$PKG" in
+		dnf|yum)
+			# Caddy is not in the distribution repos; add its own.
+			install_pkgs 'dnf-command(copr)' 2>/dev/null || \
+				"$PKG" install -y -q 'dnf-plugins-core' >/dev/null 2>&1 || true
+			"$PKG" copr enable -y @caddy/caddy >/dev/null 2>&1 || true
+			install_pkgs caddy || {
+				warn "caddy 装不上（copr 不可用）。可改用 IP 自测，或手工装 caddy 后重跑。"
+			}
+			;;
+		apt)
+			install_pkgs caddy || warn "caddy 装不上"
+			;;
+		esac
+	fi
+
+	if command -v caddy >/dev/null 2>&1; then
+		install -d -m 755 /var/log/caddy
+		chown caddy:caddy /var/log/caddy 2>/dev/null || true
+		sed "s/<你的域名>/$DOMAIN/" "$APP_DIR/charm/deploy/Caddyfile" >/etc/caddy/Caddyfile
+		if caddy validate --config /etc/caddy/Caddyfile 2>/dev/null; then
+			echo "Caddyfile 校验通过"
+			systemctl enable --now caddy >/dev/null 2>&1 || true
+			systemctl reload caddy 2>/dev/null || systemctl restart caddy
+			echo "证书申请中，几十秒后试：curl -I https://$DOMAIN/"
+		else
+			warn "Caddyfile 校验失败，未重载。文件在 /etc/caddy/Caddyfile"
+		fi
 	fi
 else
 	say "跳过 Caddy"
-	echo "未提供 DOMAIN。先用 IP 在本机验证，见 README 第 0 节（备案/安全组）。"
+	cat <<'EOF'
+未提供 DOMAIN，服务只监听 127.0.0.1，公网访问不到。
+
+这对「先验好再用」是好事：
+  - 你现在能从机器内部验证全部功能（见末尾命令）
+  - 域名备案下来后，加 DOMAIN=... 重跑本脚本即可接上 HTTPS
+EOF
 fi
 
 # ---------- 8. 备份 ----------
 say "备份"
 install -m 755 "$APP_DIR/charm/deploy/charm-backup.sh" /usr/local/bin/charm-backup
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 700 /var/backups/charm
-if ! crontab -u "$SERVICE_USER" -l 2>/dev/null | grep -q charm-backup; then
-	( crontab -u "$SERVICE_USER" -l 2>/dev/null; \
-	  echo "20 3 * * * /usr/local/bin/charm-backup /var/backups/charm >> /var/log/charm-backup.log 2>&1" ) \
-	  | crontab -u "$SERVICE_USER" -
-	echo "已加每日 03:20 备份任务"
+
+if ! command -v crontab >/dev/null 2>&1; then
+	# cronie provides crontab on RHEL-family images; without it the backup
+	# would be installed but never scheduled, which looks like success.
+	install_pkgs cronie 2>/dev/null || true
+	systemctl enable --now crond >/dev/null 2>&1 || true
+fi
+
+if command -v crontab >/dev/null 2>&1; then
+	if ! crontab -u "$SERVICE_USER" -l 2>/dev/null | grep -q charm-backup; then
+		( crontab -u "$SERVICE_USER" -l 2>/dev/null; \
+		  echo "20 3 * * * /usr/local/bin/charm-backup /var/backups/charm >> /var/log/charm-backup.log 2>&1" ) \
+		  | crontab -u "$SERVICE_USER" -
+		echo "已加每日 03:20 备份任务"
+	else
+		echo "备份任务已存在"
+	fi
 else
-	echo "备份任务已存在"
+	warn "没有 crontab，备份没排期。可手工加到 systemd timer。"
 fi
 
 say "完成"
 OWNER_HINT=""
 if [[ -f "$ENV_FILE" ]]; then
-	OWNER_HINT="  - 复制所有者令牌：      sudo grep CHARM_OWNER_TOKEN $ENV_FILE   （网页设置里粘贴）"
+	OWNER_HINT="  复制所有者令牌：   grep CHARM_OWNER_TOKEN $ENV_FILE"
 fi
+
+# Self-check: prove the service answers, not just that the unit is "active".
+# Runs with the owner token so the result is a real authenticated call.
+say "自检（带所有者令牌的真实请求）"
+SELFTEST="未执行"
+if [[ -f "$ENV_FILE" ]]; then
+	TOKEN="$(grep -E '^CHARM_OWNER_TOKEN=' "$ENV_FILE" | cut -d= -f2- || true)"
+	if [[ -n "$TOKEN" ]]; then
+		code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
+			-H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/v1/me || echo 000)"
+		if [[ "$code" == "200" ]]; then
+			SELFTEST="通过（/v1/me 返回 200，所有者令牌有效）"
+		else
+			SELFTEST="失败（/v1/me 返回 $code）"
+			warn "自检失败。常见原因：charm-server 没起来，或数据库连不上"
+		fi
+	else
+		SELFTEST="跳过（环境文件里没有所有者令牌）"
+	fi
+fi
+
 cat <<EOF
 
+================ 安装完成 ================
+自检: $SELFTEST
+
 下一步：
-  1. 填 DEEPSEEK_API_KEY：  sudo nano $ENV_FILE
-  2. 重启：                sudo systemctl restart charm-server charm-gateway
-  3. 看状态：              systemctl status charm-server --no-pager
-  4. 看指标：              journalctl -u charm-server | grep 'metrics {'
+  1. 填 DeepSeek Key：  nano $ENV_FILE
+  2. 重启：             systemctl restart charm-server charm-gateway
 $OWNER_HINT
+
+自己验证（都在本机执行，不走公网）：
+  TOKEN=\$(grep CHARM_OWNER_TOKEN $ENV_FILE | cut -d= -f2)
+  curl -s -H "Authorization: Bearer \$TOKEN" http://127.0.0.1:8787/v1/me
+  systemctl status charm-server --no-pager
+  journalctl -u charm-server -n 30 --no-pager
+
 没做（脚本故意不碰）：
-  - 安全组/防火墙：需在云控制台放行 80/443
-  - 域名备案：大陆地域必须
+  - 安全组/防火墙的公网放行（你要求不暴露 IP，所以没有开 80/443）
+  - 域名备案
   - 任何密钥的填写
 EOF
+
