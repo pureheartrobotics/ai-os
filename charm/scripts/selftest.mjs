@@ -90,7 +90,8 @@ async function main() {
     const page = await fetch(`${BASE}/`);
     const html = await page.text();
     check("首页返回 200", page.status === 200);
-    check("首页是 Charm 页面", html.includes("Charm"));
+    check("首页是 D老师 页面", html.includes("D老师"));
+    check("首页渲染了形象", html.includes("mascot"));
   });
 
   await section("身份与授权边界", async () => {
