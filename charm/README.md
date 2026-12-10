@@ -386,4 +386,6 @@ CHARM_REMINDER_POLL_MS=30000   # 设为 0 关闭主动提醒
 | `CHARM_MAIL_OWNER_USER_KEY` | 否 | 纯语音部署时改用用户键指定所有者 |
 | `MAIL_ALLOW_MODEL` | 否 | 设为 `1` 才把发件人/主题发给模型；默认只给未读数 |
 | `CHARM_AUDIT_RETENTION_DAYS` | 否 | 审计记录保留天数；不设则永久保留 |
+| `CHARM_MAX_DAILY_TURNS` | 否 | 每用户每日对话上限，默认 400；每一轮都是一次付费模型调用 |
+| `CHARM_MAX_DAILY_WRITES` | 否 | 每用户每日写入上限，默认 400 |
 | `CHARM_PGLITE_DIR` | 否 | 本地数据库目录；测试用它隔离，避免动开发数据 |

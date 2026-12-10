@@ -22,6 +22,7 @@ const approvalSection = $("approvals");
 const approvalList = $("approvalList");
 const healthLine = $("healthLine");
 const viewerLine = $("viewerLine");
+const usageLine = $("usageLine");
 const todaySection = $("today");
 const todayList = $("todayList");
 const grantsSection = $("grants");
@@ -125,6 +126,16 @@ async function refreshViewer() {
     const note = data.simulated ? "（本地模拟身份）" : "";
     viewerLine.textContent = `登录身份：${label}${note}`;
     viewerLine.className = "health ok";
+    if (data.usage) {
+      const { turns_used, turns_limit, writes_used, writes_limit } = data.usage;
+      usageLine.textContent = `今日额度：对话 ${turns_used}/${turns_limit}，写入 ${writes_used}/${writes_limit}`;
+      const tight =
+        turns_used >= turns_limit || writes_used >= writes_limit;
+      usageLine.className = tight ? "health bad" : "health";
+    } else {
+      usageLine.textContent = "今日额度：暂不可用";
+      usageLine.className = "health";
+    }
   } catch (err) {
     viewerLine.textContent = `身份检查失败：${err.message || err}`;
     viewerLine.className = "health bad";
@@ -658,7 +669,8 @@ feedForm.addEventListener("submit", async (e) => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || res.statusText);
     feedUrl.value = "";
-    await refreshFeed();
+    feedLine.textContent = "日历订阅：已保存，下次读取时抓取";
+    feedLine.className = "health";
     await refreshToday();
   } catch (err) {
     feedLine.textContent = `日历订阅：保存失败（${err.message || err}）`;

@@ -42,8 +42,21 @@ export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
 const RATE_WINDOW_SECONDS = 60;
 const RATE_MAX_TURNS = 20;
 const RATE_MAX_WRITES = 40;
+// The minute window stops bursts; this one stops total spend. Every turn is a
+// paid DeepSeek call, so a limit that only looks at a minute cannot bound cost.
+const DAILY_MAX_TURNS = positiveInt(process.env.CHARM_MAX_DAILY_TURNS, 400);
+const DAILY_MAX_WRITES = positiveInt(process.env.CHARM_MAX_DAILY_WRITES, 400);
+// Calendar day boundaries follow the user's zone, not UTC: a quota that resets
+// at 08:00 local would be inexplicable at the end of a workday.
+const TZ_OFFSET_MINUTES = Number(process.env.CHARM_TZ_OFFSET_MINUTES || 480);
+const DAY_SHIFT = `${Number.isFinite(TZ_OFFSET_MINUTES) ? TZ_OFFSET_MINUTES : 480} minutes`;
 const MAX_PENDING_APPROVALS = 30;
 const APPROVAL_TTL_HOURS = 7 * 24;
+
+function positiveInt(raw, fallback) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
 
 const DEFAULT_PROFILE = `# Profile
 
@@ -88,12 +101,28 @@ export function workspaceKey(identity) {
   return `${stage}_${digest}`;
 }
 
-/** Atomically count one turn inside a per-user rolling minute window. */
+/**
+ * Atomically count one turn, and refuse when either window is exhausted.
+ *
+ * Two windows on purpose: the rolling minute bounds bursts (a stuck client
+ * retrying in a loop), the calendar day bounds spend (each turn is a paid model
+ * call). Both live in one statement so two instances cannot each take the last
+ * slot.
+ */
 export async function takeTurn(userKey) {
   const rows = await sql(
-    `insert into charm_usage (user_key, window_start, turns, writes)
-     values ($1, now(), 1, 0)
+    `insert into charm_usage (user_key, window_start, turns, writes, day_start, day_turns, day_writes)
+     values ($1, now(), 1, 0, (now() + ($4)::interval)::date, 1, 0)
      on conflict (user_key) do update set
+       day_start = case
+         when charm_usage.day_start < (now() + ($4)::interval)::date
+           then (now() + ($4)::interval)::date else charm_usage.day_start end,
+       day_turns = case
+         when charm_usage.day_start < (now() + ($4)::interval)::date then 1
+         else charm_usage.day_turns + 1 end,
+       day_writes = case
+         when charm_usage.day_start < (now() + ($4)::interval)::date then 0
+         else charm_usage.day_writes end,
        window_start = case
          when charm_usage.window_start < now() - ($3 || ' seconds')::interval then now()
          else charm_usage.window_start end,
@@ -103,19 +132,40 @@ export async function takeTurn(userKey) {
        writes = case
          when charm_usage.window_start < now() - ($3 || ' seconds')::interval then 0
          else charm_usage.writes end
-     where charm_usage.window_start < now() - ($3 || ' seconds')::interval
-        or charm_usage.turns < $2
+     where (
+         charm_usage.window_start < now() - ($3 || ' seconds')::interval
+         or charm_usage.turns < $2
+       )
+       and (
+         charm_usage.day_start < (now() + ($4)::interval)::date
+         or charm_usage.day_turns < $5
+       )
      returning turns`,
-    [userKey, RATE_MAX_TURNS, String(RATE_WINDOW_SECONDS)]
+    [
+      userKey,
+      RATE_MAX_TURNS,
+      String(RATE_WINDOW_SECONDS),
+      DAY_SHIFT,
+      DAILY_MAX_TURNS,
+    ]
   );
   return rows.length > 0;
 }
 
 export async function takeWrite(userKey) {
   const rows = await sql(
-    `insert into charm_usage (user_key, window_start, turns, writes)
-     values ($1, now(), 0, 1)
+    `insert into charm_usage (user_key, window_start, turns, writes, day_start, day_turns, day_writes)
+     values ($1, now(), 0, 1, (now() + ($4)::interval)::date, 0, 1)
      on conflict (user_key) do update set
+       day_start = case
+         when charm_usage.day_start < (now() + ($4)::interval)::date
+           then (now() + ($4)::interval)::date else charm_usage.day_start end,
+       day_writes = case
+         when charm_usage.day_start < (now() + ($4)::interval)::date then 1
+         else charm_usage.day_writes + 1 end,
+       day_turns = case
+         when charm_usage.day_start < (now() + ($4)::interval)::date then 0
+         else charm_usage.day_turns end,
        window_start = case
          when charm_usage.window_start < now() - ($3 || ' seconds')::interval then now()
          else charm_usage.window_start end,
@@ -125,12 +175,41 @@ export async function takeWrite(userKey) {
        turns = case
          when charm_usage.window_start < now() - ($3 || ' seconds')::interval then 0
          else charm_usage.turns end
-     where charm_usage.window_start < now() - ($3 || ' seconds')::interval
-        or charm_usage.writes < $2
+     where (
+         charm_usage.window_start < now() - ($3 || ' seconds')::interval
+         or charm_usage.writes < $2
+       )
+       and (
+         charm_usage.day_start < (now() + ($4)::interval)::date
+         or charm_usage.day_writes < $5
+       )
      returning writes`,
-    [userKey, RATE_MAX_WRITES, String(RATE_WINDOW_SECONDS)]
+    [
+      userKey,
+      RATE_MAX_WRITES,
+      String(RATE_WINDOW_SECONDS),
+      DAY_SHIFT,
+      DAILY_MAX_WRITES,
+    ]
   );
   return rows.length > 0;
+}
+
+/** Today's usage, for the settings panel: "已用 12 / 400". */
+export async function getUsage(userKey) {
+  const rows = await sql(
+    `select
+       case when day_start < (now() + ($2)::interval)::date then 0 else day_turns end as day_turns,
+       case when day_start < (now() + ($2)::interval)::date then 0 else day_writes end as day_writes
+     from charm_usage where user_key = $1`,
+    [userKey, DAY_SHIFT]
+  );
+  return {
+    turns_used: Number(rows[0]?.day_turns || 0),
+    writes_used: Number(rows[0]?.day_writes || 0),
+    turns_limit: DAILY_MAX_TURNS,
+    writes_limit: DAILY_MAX_WRITES,
+  };
 }
 
 export async function getUserState(userKey) {

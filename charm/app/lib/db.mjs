@@ -124,6 +124,13 @@ const MIGRATIONS = [
   "alter table charm_approvals add column if not exists session_id text",
   `create index if not exists charm_reminders_due
      on charm_reminders (due_at) where due_at is not null and notified_at is null`,
+  // Daily counters sit beside the rolling-minute ones: the minute window bounds
+  // bursts, the day window bounds total spend on a paid model.
+  `
+  alter table charm_usage add column if not exists day_start date not null default current_date;
+  alter table charm_usage add column if not exists day_turns int not null default 0;
+  alter table charm_usage add column if not exists day_writes int not null default 0;
+  `,
 ];
 
 async function applyMigrations(run) {
