@@ -24,6 +24,14 @@ const MAX_CONTEXT_LINES = 12;
 /** Hard cap on local calendar rows per user — stops unbounded growth. */
 export const MAX_LOCAL_EVENTS = 200;
 
+/**
+ * Minimum gap between two outbound fetches for one user, even when a caller
+ * asks to force one. Saving a URL must not turn this process into a way to
+ * hammer an arbitrary host: the save itself does no network work, and read
+ * paths share this floor.
+ */
+export const FEED_MIN_FETCH_GAP_MS = 60 * 1000;
+
 export async function getFeed(userKey) {
   const rows = await sql(
     "select url, cached_ics, fetched_at, last_error from charm_calendar_feed where user_key = $1",
@@ -56,7 +64,20 @@ export async function refreshFeedIfStale(userKey, { now = Date.now(), force = fa
   if (!feed) return { ok: false, reason: "no-feed" };
 
   const fetchedAt = feed.fetched_at ? Date.parse(feed.fetched_at) : 0;
-  if (!force && fetchedAt && now - fetchedAt < FEED_TTL_MS) {
+  const age = fetchedAt ? now - fetchedAt : Infinity;
+
+  // The floor applies even to `force`: the point of a forced refresh is "now",
+  // not "as often as a caller can ask".
+  if (age < FEED_MIN_FETCH_GAP_MS) {
+    return {
+      ok: true,
+      cached: true,
+      throttled: true,
+      ics: feed.cached_ics || "",
+      retry_in_ms: FEED_MIN_FETCH_GAP_MS - age,
+    };
+  }
+  if (!force && age < FEED_TTL_MS) {
     return { ok: true, cached: true, ics: feed.cached_ics || "" };
   }
 

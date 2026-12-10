@@ -18,9 +18,11 @@
   --radius-ctl: 999px;
   --shadow-soft: 0 14px 36px rgba(56, 110, 200, 0.12);
   --shadow-btn: 0 12px 28px rgba(47, 100, 210, 0.28);
-  --font-brand: "ZCOOL XiaoWei", "Zen Maru Gothic", "PingFang SC", "Microsoft YaHei",
-    serif;
-  --font-ui: "Zen Maru Gothic", "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* 只用设备自带字体：页面不向任何第三方发请求，访客 IP 不外泄 */
+  --font-brand: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC",
+    "PingFang SC", "Microsoft YaHei", serif;
+  --font-ui: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", system-ui, sans-serif;
   color-scheme: light;
 }
 

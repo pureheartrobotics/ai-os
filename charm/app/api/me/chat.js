@@ -25,7 +25,7 @@ export default async function handler(req, res) {
       return;
     }
     if (!(await takeTurn(userKey))) {
-      sendJson(res, 429, { detail: "太快了，歇一下再试" });
+      sendJson(res, 429, { detail: "额度用完了：每分钟或每天的上限到了，歇一会儿再试" });
       return;
     }
     sendJson(res, 200, await runTurn(userKey, text));

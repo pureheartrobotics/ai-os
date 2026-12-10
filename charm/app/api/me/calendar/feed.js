@@ -1,9 +1,8 @@
-import { workspaceKey } from "../../../lib/agent.mjs";
+import { takeWrite, workspaceKey } from "../../../lib/agent.mjs";
 import { requirePerson } from "../../../lib/auth.mjs";
 import { readJsonBody, sendJson } from "../../../lib/vercel.mjs";
 import {
   getFeed,
-  refreshFeedIfStale,
   setFeed,
 } from "../../../lib/calendar-store.mjs";
 import { validateFeedUrl } from "../../../lib/calendar.mjs";
@@ -34,6 +33,10 @@ export default async function handler(req, res) {
     }
 
     if (req.method === "PUT" || req.method === "POST") {
+      if (!(await takeWrite(userKey))) {
+        sendJson(res, 429, { detail: "too many writes, try again shortly" });
+        return;
+      }
       const body = await readJsonBody(req, 4 * 1024);
       const url = String(body.url || "").trim();
       const saved = await setFeed(userKey, url);
@@ -45,13 +48,13 @@ export default async function handler(req, res) {
         sendJson(res, 200, { configured: false });
         return;
       }
-      const refreshed = await refreshFeedIfStale(userKey, { force: true });
+      // Saving deliberately does no network work. The next calendar read fetches
+      // it, and `FEED_MIN_FETCH_GAP_MS` keeps repeated reads from re-fetching.
       const feed = await getFeed(userKey);
       sendJson(res, 200, {
         configured: true,
         host: safeHost(feed.url),
-        events: refreshed.ok ? refreshed.events.length : 0,
-        last_error: refreshed.ok ? null : refreshed.reason,
+        pending: true,
       });
       return;
     }
