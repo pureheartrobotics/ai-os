@@ -6,403 +6,101 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#4d6bfe" />
+    <meta name="theme-color" content="#6ea8f0" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>D老师</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=ZCOOL+XiaoWei&family=Zen+Maru+Gothic:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <div class="atmosphere" aria-hidden="true">
-      <!-- 飘浮的小气泡，纯装饰 -->
-      <span class="bubble b1"></span>
-      <span class="bubble b2"></span>
-      <span class="bubble b3"></span>
-      <span class="bubble b4"></span>
-      <span class="bubble b5"></span>
+      <span class="wash wash-a"></span>
+      <span class="wash wash-b"></span>
+      <span class="spark s1"></span>
+      <span class="spark s2"></span>
+      <span class="spark s3"></span>
+      <span class="spark s4"></span>
+      <span class="spark s5"></span>
+      <span class="petal p1"></span>
+      <span class="petal p2"></span>
+      <span class="petal p3"></span>
     </div>
 
     <main class="shell">
       <header class="brand-stage">
-        <p class="eyebrow">DeepSeek · D老师</p>
         <h1 class="brand">D老师</h1>
         <p class="lede">按住说话，把事交给 D老师。</p>
       </header>
 
       <section class="stage" aria-live="polite">
         <div id="orb" class="orb idle" data-state="idle">
+          <span class="glow"></span>
           <span class="ripple"></span>
           <span class="ripple r2"></span>
 
-          <!-- D老师：蓝发、鳍耳、女仆装的二次元形象。
-               全部是 SVG 图层 + CSS 动画，没有外部图片请求。 -->
-        <svg
-          class="mascot"
-          viewBox="0 0 300 300"
-          role="img"
-          aria-label="D老师"
-        >
-          <defs>
-            <linearGradient id="hairGrad" x1="0.28" y1="0" x2="0.7" y2="1">
-              <stop offset="0%" stop-color="#6f9df6" />
-              <stop offset="24%" stop-color="#4274e2" />
-              <stop offset="56%" stop-color="#2a56bc" />
-              <stop offset="100%" stop-color="#8ceefb" />
-            </linearGradient>
-            <linearGradient id="hairBackGrad" x1="0.36" y1="0" x2="0.64" y2="1">
-              <stop offset="0%" stop-color="#3d70cf" />
-              <stop offset="26%" stop-color="#24479f" />
-              <stop offset="62%" stop-color="#2a5fbe" />
-              <stop offset="100%" stop-color="#6fd6ef" />
-            </linearGradient>
-            <linearGradient id="tipGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#8ceefb" stop-opacity="0" />
-              <stop offset="42%" stop-color="#8ceefb" stop-opacity="0.42" />
-              <stop offset="100%" stop-color="#aef5ff" stop-opacity="0.92" />
-            </linearGradient>
-            <linearGradient id="irisGrad" x1="0.36" y1="0" x2="0.46" y2="1">
-              <stop offset="0%" stop-color="#091340" />
-              <stop offset="18%" stop-color="#16318c" />
-              <stop offset="50%" stop-color="#3b8ad4" />
-              <stop offset="78%" stop-color="#86ddf6" />
-              <stop offset="100%" stop-color="#e0fbff" />
-            </linearGradient>
-            <radialGradient id="skinGrad" cx="0.48" cy="0.18" r="0.94">
-              <stop offset="0%" stop-color="#fffdfb" />
-              <stop offset="50%" stop-color="#fdf1ea" />
-              <stop offset="100%" stop-color="#f9d6c6" />
-            </radialGradient>
-            <linearGradient id="dressGrad" x1="0.15" y1="0" x2="0.5" y2="1">
-              <stop offset="0%" stop-color="#30467a" />
-              <stop offset="100%" stop-color="#0c1220" />
-            </linearGradient>
-            <linearGradient id="finOuter" x1="0.1" y1="0" x2="0.8" y2="1">
-              <stop offset="0%" stop-color="#4a80e8" />
-              <stop offset="40%" stop-color="#2a52b8" />
-              <stop offset="100%" stop-color="#1c3f90" />
-            </linearGradient>
-            <linearGradient id="finInner" x1="0.2" y1="1" x2="0.8" y2="0">
-              <stop offset="0%" stop-color="#ffffff" />
-              <stop offset="58%" stop-color="#f5faff" />
-              <stop offset="100%" stop-color="#deeafb" />
-            </linearGradient>
-            <linearGradient id="whiteRuffle" x1="0.3" y1="0" x2="0.7" y2="1">
-              <stop offset="0%" stop-color="#ffffff" />
-              <stop offset="52%" stop-color="#f9fbff" />
-              <stop offset="100%" stop-color="#e1e9f8" />
-            </linearGradient>
-            <linearGradient id="ribbonA" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#8ceefb" />
-              <stop offset="100%" stop-color="#48c2e0" />
-            </linearGradient>
-            <linearGradient id="ribbonB" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#5cd0ea" />
-              <stop offset="100%" stop-color="#2f9dc4" />
-            </linearGradient>
-            <linearGradient id="bowGrad" x1="0.2" y1="0" x2="0.8" y2="1">
-              <stop offset="0%" stop-color="#263962" />
-              <stop offset="100%" stop-color="#121b31" />
-            </linearGradient>
-            <clipPath id="hairClip">
-              <path d="M150 14 C184 14 208 30 218 58 C226 82 230 108 238 134
-                       C248 164 260 196 270 226 C278 250 285 276 288 300
-                       L12 300 C15 276 22 250 30 226 C40 196 52 164 62 134
-                       C70 108 74 82 82 58 C92 30 116 14 150 14 Z" />
-            </clipPath>
-            <clipPath id="lockClipL">
-              <path d="M112 128 C102 166 98 204 103 236 C106 256 112 270 120 282
-                       C110 284 101 274 96 260 C86 232 82 194 88 162
-                       C92 142 100 132 112 128 Z" />
-            </clipPath>
-            <clipPath id="lockClipR">
-              <path d="M188 128 C198 166 202 204 197 236 C194 256 188 270 180 282
-                       C190 284 199 274 204 260 C214 232 218 194 212 162
-                       C208 142 200 132 188 128 Z" />
-            </clipPath>
-          </defs>
-
-          <g class="m-bob">
-            <!-- 后发：钟形，下缘是一排尖梢 -->
-            <path
-              class="m-hair-back"
-              d="M150 14 C184 14 208 30 218 58 C226 82 230 108 238 134
-                 C248 164 260 196 270 226 C278 250 285 276 288 300
-                 L263 300 C262 288 258 276 252 265 C248 278 245 290 243 300
-                 L214 300 C212 288 209 276 205 265 C201 278 198 290 196 300
-                 L167 300 C166 288 164 278 162 268 C159 280 157 290 156 300
-                 L144 300 C143 290 141 280 138 268 C136 278 134 288 133 300
-                 L104 300 C102 290 99 278 95 265 C91 276 88 288 86 300
-                 L57 300 C55 290 52 278 48 265 C42 276 38 288 37 300
-                 L12 300 C15 276 22 250 30 226 C40 196 52 164 62 134
-                 C70 108 74 82 82 58 C92 30 116 14 150 14 Z"
-              fill="url(#hairBackGrad)"
+          <!-- D老师：原画底稿 + 轻量表情/状态覆盖层 -->
+          <div class="mascot" role="img" aria-label="D老师">
+            <img
+              class="mascot-art"
+              src="/mascot.png"
+              width="820"
+              height="812"
+              alt=""
+              draggable="false"
             />
-            <g clip-path="url(#hairClip)">
-              <rect x="0" y="192" width="300" height="108" fill="url(#tipGrad)" />
-              <path d="M150 20 C118 20 96 40 90 68 C85 92 90 118 100 140
-                       C116 126 132 120 150 120 C168 120 184 126 200 140
-                       C210 118 215 92 210 68 C204 40 182 20 150 20 Z"
-                    fill="#1b3c8c" opacity="0.24" />
-              <g fill="none" stroke="#1e4299" stroke-width="2.4" opacity="0.24" stroke-linecap="round">
-                <path d="M36 286 C50 250 58 216 70 188" />
-                <path d="M58 292 C74 254 84 218 96 192" />
-                <path d="M80 296 C94 258 102 224 112 198" />
-                <path d="M264 286 C250 250 242 216 230 188" />
-                <path d="M242 292 C226 254 216 218 204 192" />
-                <path d="M220 296 C206 258 198 224 188 198" />
-              </g>
-              <g fill="none" stroke="#a9e9fb" stroke-width="3.4" opacity="0.3" stroke-linecap="round">
-                <path d="M114 58 C106 82 102 104 102 126" />
-                <path d="M186 58 C194 82 198 104 198 126" />
-              </g>
-            </g>
-
-            <!-- 胸前两束侧发 -->
-            <g class="m-locks">
-              <path
-                d="M112 128 C102 166 98 204 103 236 C106 256 112 270 120 282
-                   C110 284 101 274 96 260 C86 232 82 194 88 162
-                   C92 142 100 132 112 128 Z"
-                fill="url(#hairGrad)"
-              />
-              <path
-                d="M188 128 C198 166 202 204 197 236 C194 256 188 270 180 282
-                   C190 284 199 274 204 260 C214 232 218 194 212 162
-                   C208 142 200 132 188 128 Z"
-                fill="url(#hairGrad)"
-              />
-              <g clip-path="url(#lockClipL)">
-                <rect x="76" y="206" width="64" height="96" fill="url(#tipGrad)" opacity="0.8" />
-              </g>
-              <g clip-path="url(#lockClipR)">
-                <rect x="172" y="206" width="64" height="96" fill="url(#tipGrad)" opacity="0.8" />
-              </g>
-              <path d="M104 150 C100 180 100 214 106 244" fill="none"
-                    stroke="#a9e9fb" stroke-width="2.6" opacity="0.4" stroke-linecap="round" />
-              <path d="M198 150 C202 180 202 214 196 244" fill="none"
-                    stroke="#a9e9fb" stroke-width="2.6" opacity="0.4" stroke-linecap="round" />
-            </g>
-
-            <!-- 下垂鳍耳：向外下方舒展，内侧是白扇贝 -->
-            <g class="m-fins">
-              <g class="m-fin-left">
-                <path d="M112.0 104.0 C107.7 103.7 94.7 100.3 86.0 102.0 C77.3 103.7 68.0 108.7 60.0 114.0 C52.0 119.3 44.0 127.7 38.0 134.0 C32.0 140.3 26.7 146.7 24.0 152.0 C21.3 157.3 20.3 162.5 22.0 166.0 C23.7 169.5 28.3 170.7 34.0 173.0 C39.7 175.3 48.0 178.8 56.0 180.0 C64.0 181.2 74.3 182.0 82.0 180.0 C89.7 178.0 96.8 173.0 102.0 168.0 C107.2 163.0 111.3 160.7 113.0 150.0 C114.7 139.3 116.5 112.0 112.0 104.0 C107.5 96.0 90.3 102.3 86.0 102.0 Z" fill="url(#finOuter)" />
-                <path d="M110.0 128.0 C107.7 131.0 101.3 141.0 96.0 146.0 C90.7 151.0 84.3 154.7 78.0 158.0 C71.7 161.3 63.7 164.0 58.0 166.0 C52.3 168.0 46.3 169.3 44.0 170.0 Q52 180 60 172 Q68 182 78 172 Q88 178 94 164 Q104 166 108 150 Z" fill="url(#finInner)" />
-                <g stroke="#cfe0f4" stroke-width="1.3" opacity="0.7" fill="none"
-                   stroke-linecap="round"><path d="M108 116 L60 160" /><path d="M108 128 L74 168" /><path d="M110 140 L90 174" /><path d="M112 152 L104 176" /></g>
-                <path d="M112 104 C103 96 93 99 92 106 C94 113 103 114 111 110 Z" fill="url(#ribbonA)" /><path d="M112 104 C106 111 97 116 93 112 C93 104 101 100 112 104 Z" fill="url(#ribbonB)" /><circle cx="112" cy="108" r="2.4" fill="#b8f2fd" />
-              </g>
-              <g class="m-fin-right">
-                <path d="M188.0 104.0 C192.3 103.7 205.3 100.3 214.0 102.0 C222.7 103.7 232.0 108.7 240.0 114.0 C248.0 119.3 256.0 127.7 262.0 134.0 C268.0 140.3 273.3 146.7 276.0 152.0 C278.7 157.3 279.7 162.5 278.0 166.0 C276.3 169.5 271.7 170.7 266.0 173.0 C260.3 175.3 252.0 178.8 244.0 180.0 C236.0 181.2 225.7 182.0 218.0 180.0 C210.3 178.0 203.2 173.0 198.0 168.0 C192.8 163.0 188.7 160.7 187.0 150.0 C185.3 139.3 183.5 112.0 188.0 104.0 C192.5 96.0 209.7 102.3 214.0 102.0 Z" fill="url(#finOuter)" />
-                <path d="M190.0 128.0 C192.3 131.0 198.7 141.0 204.0 146.0 C209.3 151.0 215.7 154.7 222.0 158.0 C228.3 161.3 236.3 164.0 242.0 166.0 C247.7 168.0 253.7 169.3 256.0 170.0 Q248 180 240 172 Q232 182 222 172 Q212 178 206 164 Q196 166 192 150 Z" fill="url(#finInner)" />
-                <g stroke="#cfe0f4" stroke-width="1.3" opacity="0.7" fill="none"
-                   stroke-linecap="round"><path d="M192 116 L240 160" /><path d="M192 128 L226 168" /><path d="M190 140 L210 174" /><path d="M188 152 L196 176" /></g>
-                <path d="M188 104 C197 96 207 99 208 106 C206 113 197 114 189 110 Z" fill="url(#ribbonA)" /><path d="M188 104 C194 111 203 116 207 112 C207 104 199 100 188 104 Z" fill="url(#ribbonB)" /><circle cx="188" cy="108" r="2.4" fill="#b8f2fd" />
-              </g>
-            </g>
-
-            <!-- 脖子、露肩、女仆装 -->
-            <g class="m-body">
-              <path d="M139 194 h22 v24 h-22 Z" fill="#f8d6c6" />
-              <path d="M139 210 C143 217 157 217 161 210 L161 216 C157 221 143 221 139 216 Z"
-                    fill="#e9b6a2" opacity="0.45" />
-              <path
-                d="M150 208 C131 208 113 213 102 222 C92 229 86 239 84 250
-                   L216 250 C214 239 208 229 198 222 C187 213 169 208 150 208 Z"
-                fill="url(#skinGrad)"
-              />
-              <!-- 高领白荷叶边 -->
-              <path
-                d="M118 212 C126 204 174 204 182 212 C186 225 179 238 167 244
-                   C157 249 143 249 133 244 C121 238 114 225 118 212 Z"
-                fill="url(#whiteRuffle)"
-              />
-              <g fill="none" stroke="#e2ebf8" stroke-width="1.4">
-                <path d="M124 216 q6 -7 12 0" />
-                <path d="M140 213 q6 -7 12 0" />
-                <path d="M156 213 q6 -7 12 0" />
-                <path d="M168 218 q5 -6 10 -1" />
-              </g>
-              <!-- 裙身 -->
-              <path
-                d="M150 246 C133 246 118 252 108 261 C99 269 93 280 90 294
-                   L127 294 C129 281 133 271 140 264 C145 258 148 252 150 251 Z"
-                fill="url(#dressGrad)"
-              />
-              <path
-                d="M150 246 C167 246 182 252 192 261 C201 269 207 280 210 294
-                   L173 294 C171 281 167 271 160 264 C155 258 152 252 150 251 Z"
-                fill="url(#dressGrad)"
-              />
-              <!-- 白色褶裥胸挡 -->
-              <path
-                d="M150 242 C137 242 128 248 123 259 C119 270 117 282 117 300
-                   L183 300 C183 282 181 270 177 259 C172 248 163 242 150 242 Z"
-                fill="url(#whiteRuffle)"
-              />
-              <g stroke="#d8e4f3" stroke-width="1.2" fill="none">
-                <path d="M131 257 C128 272 127 286 128 300" />
-                <path d="M140 251 C139 271 139 286 139 300" />
-                <path d="M160 251 C161 271 161 286 161 300" />
-                <path d="M169 257 C172 272 173 286 172 300" />
-              </g>
-              <circle cx="150" cy="262" r="1.7" fill="#30467a" />
-              <circle cx="150" cy="273" r="1.7" fill="#30467a" />
-              <circle cx="150" cy="284" r="1.7" fill="#30467a" />
-              <!-- 肩带荷叶边 -->
-              <path d="M150 232 C132 232 116 240 106 251 C99 259 94 268 91 277
-                       C99 280 107 276 113 268 C121 258 133 251 145 248
-                       C148 247 149 245 150 244 Z" fill="url(#whiteRuffle)" />
-              <path d="M150 232 C168 232 184 240 194 251 C201 259 206 268 209 277
-                       C201 280 193 276 187 268 C179 258 167 251 155 248
-                       C152 247 151 245 150 244 Z" fill="url(#whiteRuffle)" />
-              <path d="M91 277 C99 280 107 276 113 268" stroke="#dce7f5" stroke-width="1.2" fill="none" />
-              <path d="M209 277 C201 280 193 276 187 268" stroke="#dce7f5" stroke-width="1.2" fill="none" />
-              <!-- 蝴蝶结 -->
-              <g class="m-bow">
-                <path d="M145 240 C133 222 108 222 103 235 C100 249 117 260 132 257 C139 255 143 249 147 244 Z"
-                      fill="url(#bowGrad)" />
-                <path d="M157 240 C169 222 194 222 199 235 C202 249 185 260 170 257 C163 255 159 249 155 244 Z"
-                      fill="url(#bowGrad)" />
-                <path d="M142 245 L130 284 L140 282 L149 249 Z" fill="url(#bowGrad)" />
-                <path d="M160 245 L172 284 L162 282 L153 249 Z" fill="url(#bowGrad)" />
-                <path d="M109 231 C117 227 127 229 136 236" stroke="#e3a94f"
-                      stroke-width="1.6" fill="none" opacity="0.9" />
-                <path d="M193 231 C185 227 175 229 166 236" stroke="#e3a94f"
-                      stroke-width="1.6" fill="none" opacity="0.9" />
-                <path d="M133 264 v7 M129.6 267.5 h6.8" stroke="#e3a94f"
-                      stroke-width="1.4" opacity="0.85" />
-                <path d="M167 264 v7 M163.6 267.5 h6.8" stroke="#e3a94f"
-                      stroke-width="1.4" opacity="0.85" />
-                <ellipse cx="150" cy="240" rx="9" ry="7.8" fill="#8ceefb" />
-                <ellipse cx="150" cy="240" rx="9" ry="7.8" fill="none"
-                         stroke="#e3a94f" stroke-width="1.2" opacity="0.9" />
-                <ellipse cx="147" cy="237" rx="2.6" ry="1.9" fill="#ffffff" opacity="0.95" />
-              </g>
-            </g>
-
-            <!-- 头 -->
-            <g class="m-head">
-              <path
-                d="M104 150 C104 118 124 96 150 96 C176 96 196 118 196 150
-                   C196 178 186 202 168 214 C160 219 155 222 150 224
-                   C145 222 140 219 132 214 C114 202 104 178 104 150 Z"
-                fill="url(#skinGrad)"
-              />
-              <!-- 下颌浅阴影 -->
-              <path d="M150 214 C136 210 124 200 117 186 C122 202 134 214 150 219
-                       C166 214 178 202 183 186 C176 200 164 210 150 214 Z"
-                    fill="#f0c3b0" opacity="0.35" />
-
-              <!-- 腮红 -->
-              <ellipse cx="110" cy="168" rx="9.4" ry="4.8" fill="#ffa8b8" opacity="0.46" />
-              <ellipse cx="190" cy="168" rx="9.4" ry="4.8" fill="#ffa8b8" opacity="0.46" />
-
-              <!-- 眼睛 -->
-              <g class="m-eyes">
-                <g class="m-eye m-eye-left"><ellipse cx="120" cy="147" rx="13.8" ry="15.4" fill="#ffffff" /><ellipse cx="120" cy="148" rx="11.4" ry="13.2" fill="url(#irisGrad)" /><ellipse class="m-pupil" cx="120" cy="150.5" rx="4.7" ry="7" fill="#080f2c" /><ellipse cx="120" cy="157.5" rx="5.4" ry="2.2" fill="#a9f2ff" opacity="0.45" /><circle cx="114.8" cy="137" r="4.3" fill="#ffffff" /><circle cx="125.4" cy="158.6" r="2.2" fill="#ffffff" opacity="0.95" /><circle cx="122.8" cy="162" r="1.2" fill="#eafcff" opacity="0.9" /><circle cx="122" cy="154.8" r="1.6" fill="#ffffff" opacity="0.5" /><path d="M105.6 136 C110.4 119.4 129.6 118.4 135.2 133.6" stroke="#0e1a3c" stroke-width="4.8" stroke-linecap="round" fill="none" /><path d="M135.2 133.6 C138.4 131.4 141 128.8 143 126.4" stroke="#0e1a3c" stroke-width="3.4" stroke-linecap="round" fill="none" /><path d="M105.6 138 l-5 3.4" stroke="#0e1a3c" stroke-width="2.4" stroke-linecap="round" /><path d="M107.6 160.6 C112.4 165.6 127.6 166 132.8 159.6" stroke="#40537d" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.55" /><path d="M108.8 126.6 C114.6 120.4 126.8 119.8 132.8 124.4" stroke="#e8b9aa" stroke-width="1.4" stroke-linecap="round" fill="none" opacity="0.7" /></g>
-                <g class="m-eye m-eye-right"><ellipse cx="180" cy="147" rx="13.8" ry="15.4" fill="#ffffff" /><ellipse cx="180" cy="148" rx="11.4" ry="13.2" fill="url(#irisGrad)" /><ellipse class="m-pupil" cx="180" cy="150.5" rx="4.7" ry="7" fill="#080f2c" /><ellipse cx="180" cy="157.5" rx="5.4" ry="2.2" fill="#a9f2ff" opacity="0.45" /><circle cx="174.8" cy="137" r="4.3" fill="#ffffff" /><circle cx="185.4" cy="158.6" r="2.2" fill="#ffffff" opacity="0.95" /><circle cx="182.8" cy="162" r="1.2" fill="#eafcff" opacity="0.9" /><circle cx="182" cy="154.8" r="1.6" fill="#ffffff" opacity="0.5" /><path d="M165.6 136 C170.4 119.4 189.6 118.4 195.2 133.6" stroke="#0e1a3c" stroke-width="4.8" stroke-linecap="round" fill="none" /><path d="M164.8 133.6 C161.6 131.4 159 128.8 157 126.4" stroke="#0e1a3c" stroke-width="3.4" stroke-linecap="round" fill="none" /><path d="M194.4 138 l5 3.4" stroke="#0e1a3c" stroke-width="2.4" stroke-linecap="round" /><path d="M167.6 160.6 C172.4 165.6 187.6 166 192.8 159.6" stroke="#40537d" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.55" /><path d="M168.8 126.6 C174.6 120.4 186.8 119.8 192.8 124.4" stroke="#e8b9aa" stroke-width="1.4" stroke-linecap="round" fill="none" opacity="0.7" /></g>
+            <img
+              class="mascot-error"
+              src="/mascot-error.png"
+              width="820"
+              height="812"
+              alt=""
+              draggable="false"
+            />
+            <svg
+              class="mascot-fx"
+              viewBox="0 0 525 520"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <!-- 在听：左侧声波 -->
+              <g
+                class="m-waves"
+                stroke="#5ec8e8"
+                stroke-width="3"
+                fill="none"
+                stroke-linecap="round"
+              >
+                <path d="M34 250 q-11 18 0 36" />
+                <path d="M20 236 q-14 32 0 64" opacity="0.55" />
               </g>
 
-              <!-- 眉毛 -->
-              <g class="m-brows" stroke="#4174dc" stroke-width="1.8" stroke-linecap="round"
-                 fill="none" opacity="0.9">
-                <path d="M107.6 116 C113 111.6 124.6 111.6 130 115" />
-                <path d="M170 115 C175.4 111.6 187 111.6 192.4 116" />
+              <!-- 在说：右侧声浪 -->
+              <g
+                class="m-burst"
+                stroke="#4a8ae0"
+                stroke-width="3"
+                fill="none"
+                stroke-linecap="round"
+              >
+                <path d="M492 250 q11 18 0 36" />
+                <path d="M506 236 q14 32 0 64" opacity="0.55" />
               </g>
 
-              <!-- 鼻子 -->
-              <path d="M150 166 l2.4 2.2" stroke="#e9b09b" stroke-width="1.6"
-                    stroke-linecap="round" fill="none" />
-
-              <!-- 嘴 -->
-              <g class="m-mouth">
-                <g class="m-mouth-default">
-                  <!-- 上缘接近平、下缘大圆弧：张开的笑口 -->
-                  <path d="M140 173.6 C147 172.4 161 172.4 168 173.6
-                           C165.5 186.5 158.5 190.5 154 190.5
-                           C149.5 190.5 142.5 186.5 140 173.6 Z" fill="#8f3b48" />
-                  <!-- 上齿列：沿上缘的一条细白 -->
-                  <path d="M141.6 174.2 C147.6 175.6 160.4 175.6 166.4 174.2
-                           C160.4 176.8 147.6 176.8 141.6 174.2 Z" fill="#ffffff" />
-                  <!-- 一颗小虎牙 -->
-                  <path d="M147.4 175.1 l2.1 4.6 l2.1 -4.6 Z" fill="#ffffff" />
-                  <!-- 舌 -->
-                  <ellipse cx="154" cy="187" rx="6" ry="3" fill="#e8788a" />
-                </g>
-                <path class="m-mouth-small" d="M145.6 177.6 C149 182 159 182 162.4 177.6"
-                      stroke="#b4525f" stroke-width="2.6" stroke-linecap="round" fill="none" />
-                <g class="m-mouth-talk">
-                  <ellipse cx="154" cy="179" rx="6.2" ry="7.6" fill="#8f3b48" />
-                  <ellipse cx="154" cy="183" rx="4.4" ry="2.5" fill="#e8788a" />
-                </g>
-                <path class="m-mouth-frown" d="M144.6 182 C148.6 173.6 159.4 173.6 163.4 182"
-                      stroke="#b4525f" stroke-width="2.6" stroke-linecap="round" fill="none" />
+              <!-- 在想：头顶小点 -->
+              <g class="m-dots">
+                <circle cx="400" cy="78" r="3.2" fill="#8ce4f6" />
+                <circle cx="416" cy="60" r="4.4" fill="#5aa0e8" />
+                <circle cx="434" cy="42" r="5.4" fill="#3a6fd0" />
               </g>
-
-              <!-- 刘海 -->
-              <path
-                d="M103 158
-                   C100 120 121 96 150 96
-                   C179 96 200 120 197 158
-                   C193 136 187 122 178 112
-                   C177 130 170 143 160 145
-                   C157 129 147 117 138 124
-                   C135 138 125 148 114 148
-                   C109 139 103 146 103 158 Z"
-                fill="url(#hairGrad)"
-              />
-              <path
-                d="M103 158 C100 120 121 96 150 96 C179 96 200 120 197 158
-                   C187 138 171 126 150 126 C129 126 113 138 103 158 Z"
-                fill="#2b57b8" opacity="0.26"
-              />
-              <path d="M112 132 C120 110 136 98 152 101" fill="none"
-                    stroke="#bdf0fc" stroke-width="4.6" stroke-linecap="round" opacity="0.46" />
-              <path d="M161 104 C172 100 184 108 189 122" fill="none"
-                    stroke="#bdf0fc" stroke-width="3.2" stroke-linecap="round" opacity="0.28" />
-              <path d="M150 98 C147 112 144 126 142 138" fill="none"
-                    stroke="#3a6fdd" stroke-width="2.2" opacity="0.4" stroke-linecap="round" />
-              <path d="M170 102 C166 116 162 130 159 142" fill="none"
-                    stroke="#3a6fdd" stroke-width="2" opacity="0.34" stroke-linecap="round" />
-
-              <!-- 呆毛 -->
-              <path
-                class="m-ahoge"
-                d="M150 42 C136 44 121 37 117 25 C113 13 123 2 134 4
-                   C144 6 150 15 147 24 C145 31 138 34 133 30"
-                stroke="#4a80e8" stroke-width="4.2" stroke-linecap="round" fill="none"
-              />
-
-              <!-- 女仆发带 -->
-              <g class="m-headband">
-                <path d="M104 74 L120 40 L136 72 Z M164 72 L180 40 L196 74 Z" fill="#f3f8ff" stroke="#e2eaf7" stroke-width="1.2" />
-                <path d="M70.0 78.0 Q78.9 57.1 87.8 66.1 Q96.7 48.3 105.6 57.3 Q114.4 42.3 123.3 51.3 Q132.2 39.4 141.1 48.4 Q150.0 39.4 158.9 48.4 Q167.8 39.4 176.7 51.3 Q185.6 42.3 194.4 57.3 Q203.3 48.3 212.2 66.1 Q221.1 57.1 230.0 78.0 C214 100 190 90 150 90 C110 90 86 100 70 78.0 Z" fill="url(#whiteRuffle)" />
-                <path d="M84 96 C98 104 124 108 150 108 C176 108 202 104 216 96"
-                      stroke="#e7eefa" stroke-width="1.8" fill="none" opacity="0.9" />
-                <g stroke="#dde7f4" stroke-width="1.3" fill="none">
-                  <path d="M92 88 C89 78 92 70 100 66" /><path d="M111 88 C108 78 111 70 119 66" /><path d="M131 88 C128 78 131 70 139 66" /><path d="M150 88 C147 78 150 70 158 66" /><path d="M170 88 C167 78 170 70 178 66" /><path d="M189 88 C186 78 189 70 197 66" /><path d="M208 88 C205 78 208 70 216 66" />
-                </g>
-              </g>
-            </g>
-
-            <!-- 状态装饰 -->
-            <g class="m-waves" stroke="#5ad2ea" stroke-width="3.2" fill="none" stroke-linecap="round">
-              <path d="M16 152 q-10 16 0 32" />
-              <path d="M4 140 q-12 28 0 56" opacity="0.5" />
-            </g>
-            <g class="m-burst" stroke="#4a80e8" stroke-width="3.2" fill="none" stroke-linecap="round">
-              <path d="M284 152 q10 16 0 32" />
-              <path d="M296 140 q12 28 0 56" opacity="0.5" />
-            </g>
-            <g class="m-dots">
-              <circle cx="252" cy="40" r="3.4" fill="#8ceefb" />
-              <circle cx="266" cy="27" r="4.4" fill="#4a80e8" />
-              <circle cx="281" cy="16" r="5.2" fill="#2a5cc4" />
-            </g>
-          </g>
-        </svg>
+            </svg>
+          </div>
         </div>
 
         <p id="status" class="status">待命</p>
