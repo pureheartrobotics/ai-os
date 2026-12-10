@@ -292,3 +292,36 @@ test("workdays read as one phrase, not five weekdays", async () => {
   const created = await addReminder(KEY, { text: "站会", when: "每个工作日早上九点", now });
   assert.equal(created.repeatLabel, "每个工作日");
 });
+
+test("a reminder stored with sub-millisecond precision is still claimed", async () => {
+  // Regression for a live-only failure: Postgres keeps timestamptz to
+  // microseconds, while a JS Date holds milliseconds. The claim used to compare
+  // `due_at = $3::timestamptz` against a Date-derived ISO string, so a stored
+  // 12:00:00.750927 never equalled the 12:00:00.750 we sent, the compare-and-swap
+  // matched nothing, and the reminder was silently never announced. PGlite (used
+  // by the other tests) stores only milliseconds, which is why the suite passed.
+  const subMilli = "2026-12-10 11:49:48.750927+00";
+  await sql("delete from charm_reminders where user_key = $1", [KEY]);
+  await sql(
+    `insert into charm_reminders (id, user_key, text, when_text, due_at)
+     values ($1, $2, $3, $4, '2026-12-10 11:49:48.750927+00'::timestamptz)`,
+    ["rem_submilli01", KEY, "微秒精度", "刚刚"]
+  );
+  // Sanity: the database really did keep the extra digits.
+  const stored = await sql(
+    "select due_at::text as exact from charm_reminders where id = $1",
+    ["rem_submilli01"]
+  );
+  assert.match(stored[0].exact, /\.750927/, "fixture must exercise sub-millisecond storage");
+
+  // JS Date cannot parse six fractional digits, so build the instant from the
+  // millisecond-truncated form explicitly.
+  const baseMs = Date.parse("2026-12-10T11:49:48.750Z");
+  const now = new Date(baseMs + 30_000);
+  const claimed = await claimDueReminders(KEY, { now });
+  assert.equal(claimed.length, 1, "a microsecond-precision reminder must still be claimable");
+  assert.equal(claimed[0].id, "rem_submilli01");
+
+  // And exactly once.
+  assert.deepEqual(await claimDueReminders(KEY, { now }), []);
+});
