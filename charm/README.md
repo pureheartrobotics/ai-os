@@ -366,6 +366,7 @@ CHARM_REMINDER_POLL_MS=30000   # 设为 0 关闭主动提醒
 
 - [产品简报](docs/product-brief.md)
 - [架构](docs/architecture.md)
+- [服务器部署（对标 Muse 的三层结构）](docs/deployment.md)
 - [与 Muse Charm 的能力对照](docs/vs-muse-charm.md)
 - [硬件规格（对齐 Charm，独立于桌面按钮）](docs/hardware.md)
 
