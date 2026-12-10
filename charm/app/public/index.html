@@ -18,6 +18,12 @@
     />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="preload" as="image" href="/mascot.png" />
+    <link rel="preload" as="image" href="/mascot-blink.png" />
+    <link rel="preload" as="image" href="/mascot-listening.png" />
+    <link rel="preload" as="image" href="/mascot-thinking.png" />
+    <link rel="preload" as="image" href="/mascot-speaking.png" />
+    <link rel="preload" as="image" href="/mascot-error.png" />
   </head>
   <body>
     <div class="atmosphere" aria-hidden="true">
@@ -45,31 +51,72 @@
           <span class="ripple"></span>
           <span class="ripple r2"></span>
 
-          <!-- D老师：原画底稿 + 轻量表情/状态覆盖层 -->
+          <!-- D老师：多帧表情原画，按状态交叉淡入，像动态漫画分镜 -->
           <div class="mascot" role="img" aria-label="D老师">
-            <img
-              class="mascot-art"
-              src="/mascot.png"
-              width="820"
-              height="812"
-              alt=""
-              draggable="false"
-            />
-            <img
-              class="mascot-error"
-              src="/mascot-error.png"
-              width="820"
-              height="812"
-              alt=""
-              draggable="false"
-            />
+            <div class="mascot-frames">
+              <img
+                class="frame frame-idle"
+                src="/mascot.png"
+                width="720"
+                height="712"
+                alt=""
+                draggable="false"
+              />
+              <img
+                class="frame frame-blink"
+                src="/mascot-blink.png"
+                width="720"
+                height="712"
+                alt=""
+                draggable="false"
+              />
+              <img
+                class="frame frame-listening"
+                src="/mascot-listening.png"
+                width="720"
+                height="712"
+                alt=""
+                draggable="false"
+              />
+              <img
+                class="frame frame-thinking"
+                src="/mascot-thinking.png"
+                width="720"
+                height="712"
+                alt=""
+                draggable="false"
+              />
+              <img
+                class="frame frame-speaking"
+                src="/mascot-speaking.png"
+                width="720"
+                height="712"
+                alt=""
+                draggable="false"
+              />
+              <img
+                class="frame frame-error"
+                src="/mascot-error.png"
+                width="720"
+                height="712"
+                alt=""
+                draggable="false"
+              />
+            </div>
+
+            <div class="manga-fx" aria-hidden="true">
+              <span class="speedlines"></span>
+              <span class="manga-pop"></span>
+              <span class="manga-note n1"></span>
+              <span class="manga-note n2"></span>
+            </div>
+
             <svg
               class="mascot-fx"
               viewBox="0 0 525 520"
               aria-hidden="true"
               focusable="false"
             >
-              <!-- 在听：左侧声波 -->
               <g
                 class="m-waves"
                 stroke="#5ec8e8"
@@ -80,8 +127,6 @@
                 <path d="M34 250 q-11 18 0 36" />
                 <path d="M20 236 q-14 32 0 64" opacity="0.55" />
               </g>
-
-              <!-- 在说：右侧声浪 -->
               <g
                 class="m-burst"
                 stroke="#4a8ae0"
@@ -92,8 +137,6 @@
                 <path d="M492 250 q11 18 0 36" />
                 <path d="M506 236 q14 32 0 64" opacity="0.55" />
               </g>
-
-              <!-- 在想：头顶小点 -->
               <g class="m-dots">
                 <circle cx="400" cy="78" r="3.2" fill="#8ce4f6" />
                 <circle cx="416" cy="60" r="4.4" fill="#5aa0e8" />
