@@ -1,10 +1,12 @@
-import { workspaceKey } from "../../../lib/agent.mjs";
+import { takeWrite, workspaceKey } from "../../../lib/agent.mjs";
 import { requirePerson } from "../../../lib/auth.mjs";
 import { readJsonBody, sendJson } from "../../../lib/vercel.mjs";
 import {
   addLocalEvent,
+  countLocalEvents,
   eventsForDay,
   getFeed,
+  MAX_LOCAL_EVENTS,
   parseWhen,
 } from "../../../lib/calendar-store.mjs";
 import { describeEvent } from "../../../lib/calendar.mjs";
@@ -29,6 +31,8 @@ export default async function handler(req, res) {
         day: data.day,
         has_feed: Boolean(feed),
         feed_error: feed?.last_error || null,
+        local_count: await countLocalEvents(userKey),
+        local_limit: MAX_LOCAL_EVENTS,
         events: data.events.slice(0, 50).map((event) => ({
           summary: event.summary,
           location: event.location || "",
@@ -42,6 +46,10 @@ export default async function handler(req, res) {
     }
 
     if (req.method === "POST") {
+      if (!(await takeWrite(userKey))) {
+        sendJson(res, 429, { detail: "too many writes, try again shortly" });
+        return;
+      }
       const body = await readJsonBody(req, 8 * 1024);
       const summary = String(body.summary || "").trim();
       const when = parseWhen(body.when);

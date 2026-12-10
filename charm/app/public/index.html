@@ -18,12 +18,8 @@
     />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/styles.css" />
-    <link rel="preload" as="image" href="/mascot.png" />
-    <link rel="preload" as="image" href="/mascot-blink.png" />
-    <link rel="preload" as="image" href="/mascot-listening.png" />
-    <link rel="preload" as="image" href="/mascot-thinking.png" />
-    <link rel="preload" as="image" href="/mascot-speaking.png" />
-    <link rel="preload" as="image" href="/mascot-error.png" />
+    <link rel="preload" as="image" href="/mascot.webp" type="image/webp" />
+    <link rel="preload" as="image" href="/mascot-blink.webp" type="image/webp" />
   </head>
   <body>
     <div class="atmosphere" aria-hidden="true">
@@ -56,50 +52,57 @@
             <div class="mascot-frames">
               <img
                 class="frame frame-idle"
-                src="/mascot.png"
-                width="720"
-                height="712"
+                src="/mascot.webp"
+                width="640"
+                height="632"
                 alt=""
+                decoding="async"
+                fetchpriority="high"
                 draggable="false"
               />
               <img
                 class="frame frame-blink"
-                src="/mascot-blink.png"
-                width="720"
-                height="712"
+                src="/mascot-blink.webp"
+                width="640"
+                height="632"
                 alt=""
+                decoding="async"
                 draggable="false"
               />
               <img
                 class="frame frame-listening"
-                src="/mascot-listening.png"
-                width="720"
-                height="712"
+                data-src="/mascot-listening.webp"
+                width="640"
+                height="632"
                 alt=""
+                decoding="async"
                 draggable="false"
               />
               <img
                 class="frame frame-thinking"
-                src="/mascot-thinking.png"
-                width="720"
-                height="712"
+                data-src="/mascot-thinking.webp"
+                width="640"
+                height="632"
                 alt=""
+                decoding="async"
                 draggable="false"
               />
               <img
                 class="frame frame-speaking"
-                src="/mascot-speaking.png"
-                width="720"
-                height="712"
+                data-src="/mascot-speaking.webp"
+                width="640"
+                height="632"
                 alt=""
+                decoding="async"
                 draggable="false"
               />
               <img
                 class="frame frame-error"
-                src="/mascot-error.png"
-                width="720"
-                height="712"
+                data-src="/mascot-error.webp"
+                width="640"
+                height="632"
                 alt=""
+                decoding="async"
                 draggable="false"
               />
             </div>
@@ -211,7 +214,8 @@
         <p id="feedLine" class="health">日历订阅：未设置</p>
         <p id="mailLine" class="health">邮箱：检查中…</p>
         <p class="health">
-          你说的话会发送给 DeepSeek 处理；D老师 不经过其它第三方。
+          每轮对话会把你的话，以及本轮用到的记忆、提醒、日历与邮件摘要发给
+          DeepSeek 处理；除此以外不经过其它第三方。
         </p>
       </details>
     </main>

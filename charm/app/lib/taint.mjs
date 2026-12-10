@@ -16,8 +16,9 @@
  *   - a tainted turn does not get the model's automatic web search / URL reading
  *     tools, because those are exactly "automatic network allowances" that hostile
  *     text would like to redirect;
- *   - a tainted turn may still perform the writes the user asked for, but nothing
- *     that reaches a new destination without a person saying yes.
+ *   - a tainted turn may still propose the writes the user asked for, but standing
+ *     grants do not auto-apply them: third-party text was in the prompt, so a
+ *     person still has to say yes before anything is stored.
  *
  * The taint lives in a turn-local object, so it cannot leak between turns or
  * between users.

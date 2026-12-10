@@ -330,8 +330,15 @@ export function clarificationLine(untimed = []) {
  * A grant lets a repeated action ("add a reminder") skip the approval prompt. The
  * decision and its outcome are recorded either way, so "why did it write this
  * without asking" always has an answer.
+ *
+ * A tainted turn is different: third-party text already entered the prompt, so a
+ * standing "always" grant must not auto-write. The user still has to say yes.
  */
-export async function enqueueApprovals(userKey, actions, { sessionId = null } = {}) {
+export async function enqueueApprovals(
+  userKey,
+  actions,
+  { sessionId = null, tainted = false } = {}
+) {
   await sql(
     `delete from charm_approvals
      where user_key = $1
@@ -367,7 +374,7 @@ export async function enqueueApprovals(userKey, actions, { sessionId = null } = 
     }
 
     const covering = await findGrant(userKey, { connector, action, sessionId });
-    if (covering) {
+    if (covering && !tainted) {
       const item = { connector, action, payload: a.payload, summary: a.summary };
       const applied = await applyApproval(userKey, item);
       await audit.record(userKey, "auto_allowed", {
@@ -387,6 +394,17 @@ export async function enqueueApprovals(userKey, actions, { sessionId = null } = 
       continue;
     }
 
+    if (covering && tainted) {
+      await audit.record(userKey, "grant_held", {
+        connector,
+        action,
+        summary: a.summary,
+        decision: "held",
+        scope: covering.scope,
+        detail: { grantId: covering.id, reason: "tainted-turn" },
+      });
+    }
+
     if (room <= 0) break;
     const id = `appr_${randomBytes(6).toString("hex")}`;
     await sql(
@@ -398,7 +416,7 @@ export async function enqueueApprovals(userKey, actions, { sessionId = null } = 
       connector,
       action,
       summary: a.summary,
-      detail: { approvalId: id, sessionId },
+      detail: { approvalId: id, sessionId, tainted: Boolean(tainted) },
     });
     ids.push(id);
     room -= 1;
@@ -549,7 +567,9 @@ export async function runTurn(userKey, userText) {
     // A reminder with no usable time is asked about now, not stored. Saving it
     // would promise a sound that cannot come.
     const needsTime = untimedReminderRequests(actions);
-    const pending = actions.length ? await enqueueApprovals(userKey, actions) : [];
+    const pending = actions.length
+      ? await enqueueApprovals(userKey, actions, { tainted: taint.isTainted() })
+      : [];
 
     const reply = needsTime.length
       ? [baseReply, clarificationLine(needsTime)].filter(Boolean).join("\n")
@@ -645,11 +665,18 @@ export async function getTurnContext(userKey, query = "") {
   // Only touch the mailbox when the turn is actually about mail: it is a
   // network round trip to someone else's server.
   const mail = await mailContext(userKey, query).catch(() => ({ text: "", count: 0 }));
+  const memoryBlock = renderMemoryBlocks(picked);
+  const taint = assessTaint({
+    calendarText: calendar.text,
+    mailText: mail.text,
+    memoryBlock,
+    reminderBlock,
+  });
   return {
     profile: state.profile,
     core: picked.core,
     relevant: picked.relevant,
-    memory_block: renderMemoryBlocks(picked),
+    memory_block: memoryBlock,
     memory_stats: picked.stats,
     calendar: calendar.text,
     calendar_count: calendar.count,
@@ -659,6 +686,8 @@ export async function getTurnContext(userKey, query = "") {
     mail: mail.text,
     mail_count: mail.count,
     mail_reason: mail.reason || null,
+    tainted: taint.isTainted(),
+    taint_sources: taint.sources(),
   };
 }
 

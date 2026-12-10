@@ -21,6 +21,8 @@ import {
 
 const FEED_TTL_MS = 10 * 60 * 1000;
 const MAX_CONTEXT_LINES = 12;
+/** Hard cap on local calendar rows per user — stops unbounded growth. */
+export const MAX_LOCAL_EVENTS = 200;
 
 export async function getFeed(userKey) {
   const rows = await sql(
@@ -77,7 +79,21 @@ export async function refreshFeedIfStale(userKey, { now = Date.now(), force = fa
   return { ok: true, events: result.events, skipped: result.skipped, ics: result.text || "" };
 }
 
+export async function countLocalEvents(userKey) {
+  const rows = await sql(
+    "select count(*)::int as n from charm_calendar_events where user_key = $1",
+    [userKey]
+  );
+  return Number(rows[0]?.n || 0);
+}
+
 export async function addLocalEvent(userKey, { summary, startsAt, endsAt = null, location = "", allDay = false }) {
+  const n = await countLocalEvents(userKey);
+  if (n >= MAX_LOCAL_EVENTS) {
+    const err = new Error(`local calendar is full (max ${MAX_LOCAL_EVENTS})`);
+    err.status = 409;
+    throw err;
+  }
   const id = `evt_${randomBytes(6).toString("hex")}`;
   await sql(
     `insert into charm_calendar_events (id, user_key, summary, location, starts_at, ends_at, all_day, source)
