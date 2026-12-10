@@ -1,5 +1,5 @@
-import { workspaceKey } from "../../lib/agent.mjs";
-import { requirePerson } from "../../lib/auth.mjs";
+
+import { requireCaller } from "../../lib/auth.mjs";
 import { sendJson } from "../../lib/vercel.mjs";
 import {
   cachedSummary,
@@ -19,12 +19,12 @@ import {
  * one person. Everyone else gets `not-owner` rather than a shared inbox.
  */
 export default async function handler(req, res) {
-  const auth = await requirePerson(req);
+  const auth = await requireCaller(req);
   if (!auth.ok) {
     sendJson(res, auth.status, auth.body);
     return;
   }
-  const userKey = workspaceKey(auth.identity);
+  const userKey = auth.userKey;
 
   // DELETE releases ownership first, so it must work even for a non-owner whose
   // claim predates a change of MAIL_IMAP_USER.

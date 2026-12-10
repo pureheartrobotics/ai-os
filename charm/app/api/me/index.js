@@ -1,5 +1,5 @@
-import { getUsage, workspaceKey } from "../../lib/agent.mjs";
-import { requirePerson } from "../../lib/auth.mjs";
+import { getUsage } from "../../lib/agent.mjs";
+import { requireCaller } from "../../lib/auth.mjs";
 import { sendJson } from "../../lib/vercel.mjs";
 
 export default async function handler(req, res) {
@@ -7,7 +7,7 @@ export default async function handler(req, res) {
     sendJson(res, 405, { detail: "method not allowed" });
     return;
   }
-  const auth = await requirePerson(req);
+  const auth = await requireCaller(req);
   if (!auth.ok) {
     sendJson(res, auth.status, auth.body);
     return;
@@ -16,7 +16,7 @@ export default async function handler(req, res) {
   // left instead of hitting a silent 429.
   let usage = null;
   try {
-    usage = await getUsage(workspaceKey(auth.identity));
+    usage = await getUsage(auth.userKey);
   } catch {
     /* the identity still answers even if the counter cannot be read */
   }
@@ -24,6 +24,8 @@ export default async function handler(req, res) {
     name: auth.identity.name || "",
     email: auth.identity.email || "",
     simulated: Boolean(auth.identity.simulated),
+    caller: auth.kind,
+    device: auth.kind === "device" ? auth.device : null,
     usage,
   });
 }

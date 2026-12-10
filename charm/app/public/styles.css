@@ -1017,6 +1017,65 @@ body {
   color: var(--danger);
 }
 
+/* ---------- 设备配对 ---------- */
+
+.pairing {
+  margin-top: 0.9rem;
+  padding-top: 0.8rem;
+  border-top: 1px dashed var(--brand-soft);
+}
+
+.pair-btn {
+  width: 100%;
+  border: 0;
+  border-radius: 0.85rem;
+  padding: 0.7rem 0.9rem;
+  background: var(--brand-soft);
+  color: var(--brand-deep);
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.9rem;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.pair-btn:active {
+  transform: scale(0.98);
+}
+
+.pair-btn:disabled {
+  opacity: 0.6;
+}
+
+.device-list {
+  list-style: none;
+  margin: 0.7rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.device-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+}
+
+.device-revoke {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.32rem 0.75rem;
+  background: #ffe8e6;
+  color: #b8443c;
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.78rem;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

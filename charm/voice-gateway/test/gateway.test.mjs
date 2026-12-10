@@ -15,6 +15,7 @@ const SERVER = path.join(__dirname, "..", "src", "server.mjs");
 const GATEWAY_PORT = 18790;
 const MOCK_PORT = 18791;
 const AUTH_PORT = 18792;
+const PAIR_PORT = 18795;
 
 function pcm16(samples) {
   const buf = Buffer.alloc(samples.length * 2);
@@ -86,6 +87,16 @@ function startMockUpstream() {
       };
       if (action === "context") return json({ profile: "# Profile", memory: "# Memory" });
       if (action === "usage") return json({ allowed: true });
+      if (action === "device_auth") {
+        // Only the paired token resolves; anything else is refused.
+        const parsed = JSON.parse(body || "{}");
+        if (parsed.token === "paired-device-token") {
+          return json({ user_key: "prod_paireduser", device_id: "dev_abcdef123456", name: "M1" });
+        }
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ detail: "unknown device" }));
+        return;
+      }
       if (action === "actions") return json({ pending_approvals: ["appr_aaaaaaaaaaaa"] });
       if (action === "pending") return json({ pending: [] });
       res.writeHead(404);
@@ -195,6 +206,66 @@ test("gateway closes a device that presents the wrong token", async (t) => {
   });
   const [code] = await once(ws, "close");
   assert.equal(code, 1008);
+});
+
+test("a paired device token resolves to its own workspace, not the bench key", async (t) => {
+  const { server, calls } = startMockUpstream();
+  server.listen(MOCK_PORT);
+  await once(server, "listening");
+
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({ PORT: String(PAIR_PORT) }),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    server.close();
+  });
+
+  child.stderr.on("data", (d) => process.stderr.write(d));
+  await waitForPort(PAIR_PORT);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${PAIR_PORT}/xiaozhi/v1/`, {
+    headers: {
+      Authorization: "Bearer paired-device-token",
+      "Protocol-Version": "1",
+      "Device-Id": "aa:bb:cc:dd:ee:77",
+      "Client-Id": "11111111-2222-3333-4444-555555555577",
+    },
+  });
+  await once(ws, "open");
+
+  const messages = [];
+  ws.on("message", (data, isBinary) => {
+    if (!isBinary) messages.push(JSON.parse(data.toString()));
+  });
+
+  ws.send(JSON.stringify({ type: "hello", version: 1, transport: "websocket" }));
+  await waitFor(() => messages.some((m) => m.type === "hello"));
+
+  // A short utterance is enough: what matters is which user key was used.
+  ws.send(JSON.stringify({ type: "listen", state: "start", mode: "manual" }));
+  const frames = createUplinkEncoder().frames(
+    pcm16(Array.from({ length: 16000 }, (_, i) => Math.round(5000 * Math.sin(i / 9))))
+  );
+  for (const frame of frames) ws.send(frame, { binary: true });
+  ws.send(JSON.stringify({ type: "listen", state: "stop" }));
+
+  await waitFor(() => messages.some((m) => m.type === "tts" && m.state === "stop"), 25000);
+
+  const auths = calls.internal.filter((c) => c.action === "device_auth");
+  assert.ok(auths.length > 0, "the gateway must ask the app to resolve the token");
+  assert.ok(
+    auths.some((c) => c.body.includes("paired-device-token")),
+    `expected the paired token to be forwarded, saw ${auths.map((c) => c.body).join(" | ")}`
+  );
+
+  const usage = calls.internal.find((c) => c.action === "usage");
+  assert.ok(usage, "expected a usage check");
+  assert.match(usage.body, /prod_paireduser/, "the paired workspace must be used");
+  assert.doesNotMatch(usage.body, /prod_testuser/, "the bench key must not leak in");
+
+  ws.close();
 });
 
 test("gateway ends the turn by itself when the device never sends stop", async (t) => {

@@ -11,6 +11,7 @@ import {
   untimedReminderRequests,
 } from "../../lib/agent.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
+import { authenticateDevice } from "../../lib/devices.mjs";
 import { claimDueReminders, cancelReminder, completeReminder } from "../../lib/reminders.mjs";
 import * as audit from "../../lib/audit.mjs";
 import { listGrants, revoke } from "../../lib/grants.mjs";
@@ -147,6 +148,23 @@ export default async function handler(req, res) {
           detail: { grantId: revoked.id },
         });
         sendJson(res, 200, { ok: true, revoked });
+        return;
+      }
+
+      if (action === "device_auth") {
+        // The gateway cannot verify a Cursor identity, so it forwards the token a
+        // device was given at pairing. Only a hash is stored, so this is the one
+        // place the plain token is ever seen.
+        const device = await authenticateDevice(String(body.token || ""));
+        if (!device) {
+          sendJson(res, 401, { detail: "unknown device" });
+          return;
+        }
+        sendJson(res, 200, {
+          user_key: device.userKey,
+          device_id: device.deviceId,
+          name: device.name,
+        });
         return;
       }
 

@@ -55,9 +55,11 @@ export function checkEnv(env = process.env) {
 
   const defaultKey = String(env.CHARM_DEFAULT_USER_KEY || "").trim();
   const mapped = Object.keys(env).filter((k) => k.startsWith("CHARM_USER_KEY_"));
+  // Paired devices carry their own token, so a bench fallback is optional. It is
+  // still checked when present: a malformed key would fail on every turn.
   if (!defaultKey && mapped.length === 0) {
-    problems.push(
-      "没有设备归属：请设 CHARM_DEFAULT_USER_KEY，或按设备设 CHARM_USER_KEY_<device-id>"
+    warnings.push(
+      "没有 CHARM_DEFAULT_USER_KEY：设备必须先用配对码换取令牌（推荐），仅调试时可设一个固定工作区"
     );
   }
   if (defaultKey && !/^[a-z0-9_]{3,80}$/.test(defaultKey)) {

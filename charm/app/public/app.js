@@ -33,6 +33,9 @@ const feedForm = $("feedForm");
 const feedUrl = $("feedUrl");
 const feedLine = $("feedLine");
 const mailLine = $("mailLine");
+const pairBtn = $("pairBtn");
+const pairLine = $("pairLine");
+const deviceList = $("deviceList");
 const player = $("player");
 
 function apiBase() {
@@ -705,6 +708,99 @@ async function refreshMail() {
   }
 }
 
+/**
+ * Paired devices. Only a signed-in person can list, add or revoke — a device
+ * token deliberately cannot manage its own siblings.
+ */
+async function refreshDevices() {
+  if (!deviceList) return;
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/devices`, { cache: "no-store" });
+    if (!res.ok) throw new Error("读取失败");
+    const data = await res.json();
+    const devices = data.devices || [];
+    deviceList.innerHTML = "";
+    if (!devices.length) {
+      pairLine.textContent = "设备令牌：还没有配对过设备。";
+      pairLine.className = "health";
+      return;
+    }
+    pairLine.textContent = `设备令牌：已配对 ${devices.length} 台。`;
+    pairLine.className = "health ok";
+    for (const device of devices) {
+      const li = document.createElement("li");
+      const label = document.createElement("span");
+      const seen = device.last_seen_at ? `上次使用 ${shortTime(device.last_seen_at)}` : "还没用过";
+      label.textContent = device.revoked
+        ? `${device.name || "设备"}（已撤销）`
+        : `${device.name || "设备"} · ${seen}`;
+      li.append(label);
+      if (!device.revoked) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "device-revoke";
+        btn.textContent = "撤销";
+        btn.addEventListener("click", () => revokeDeviceToken(device.id, btn));
+        li.append(btn);
+      }
+      deviceList.append(li);
+    }
+  } catch (err) {
+    pairLine.textContent = `设备令牌：读取失败（${err.message || err}）`;
+    pairLine.className = "health bad";
+  }
+}
+
+async function revokeDeviceToken(id, btn) {
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/devices`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    if (!res.ok) throw new Error("撤销失败");
+    await refreshDevices();
+  } catch (err) {
+    btn.disabled = false;
+    pairLine.textContent = `设备令牌：${err.message || err}`;
+    pairLine.className = "health bad";
+  }
+}
+
+function shortTime(value) {
+  const when = new Date(value);
+  if (Number.isNaN(when.getTime())) return "未知时间";
+  const mm = String(when.getMonth() + 1).padStart(2, "0");
+  const dd = String(when.getDate()).padStart(2, "0");
+  return `${mm}-${dd}`;
+}
+
+pairBtn?.addEventListener("click", async () => {
+  pairBtn.disabled = true;
+  pairLine.textContent = "配对码：生成中…";
+  pairLine.className = "health";
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "生成失败");
+    const minutes = Math.round((data.ttl_ms || 0) / 60000);
+    // The code is shown once and never stored, so it must be readable, not
+    // selectable-only: a pocket device has to have it typed in by hand.
+    pairLine.textContent = `配对码 ${data.code}（${minutes} 分钟内有效，只显示这一次）`;
+    pairLine.className = "health ok";
+  } catch (err) {
+    pairLine.textContent = `配对码：${err.message || err}`;
+    pairLine.className = "health bad";
+  } finally {
+    pairBtn.disabled = false;
+  }
+});
+
 bindHold();
 refreshHealth();
 refreshViewer();
@@ -714,4 +810,5 @@ refreshFeed();
 refreshMail();
 refreshGrants();
 refreshAudit();
+refreshDevices();
 setMood("idle", "待命");
