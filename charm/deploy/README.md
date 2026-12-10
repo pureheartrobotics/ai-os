@@ -14,12 +14,32 @@ voice-gateway ── 每 30s 领取 ──────────────�
 
 只有 Caddy 暴露到公网；`charm-server` 与 `voice-gateway` 都只监听 `127.0.0.1`。
 
+## 0. 阿里云上要先处理的四件事
+
+如果你的机器是阿里云 ECS（2 核 4 GiB 足够跑这一整套），这几条会直接卡住你：
+
+| 事项 | 说明 |
+| --- | --- |
+| **安全组** | 控制台默认只开 22。必须在安全组入方向放行 **80** 与 **443**。Caddy 申请证书要 80，对外服务要 443。**不要**放行 8787 / 8790——那两个只监听 `127.0.0.1`，放行了也没用，只会让扫描器注意到你。 |
+| **域名备案** | 中国大陆地域的 ECS，**80/443 绑域名需要 ICP 备案**。没备案的域名解析过去会被拦截。两种绕法：用香港/新加坡地域（不需要备案），或先只用 IP + 自签证书在内网验证（设备用 `wss://` 时会报证书错误）。 |
+| **软件源** | Ubuntu 镜像默认的源在国内偏慢，`apt install postgresql caddy` 可能等很久。可以换成阿里云内网源（`mirrors.cloud.aliyuncs.com`）。 |
+| **时区** | 镜像默认 UTC。`timedatectl set-timezone Asia/Shanghai`，否则看 journald 的时间戳要心算 8 小时。 |
+
+`CHARM_TZ_OFFSET_MINUTES=480` 控制的是**提醒的「今天」**，和系统时区无关，两个都设一下最省心。
+
 ## 1. 一次性准备
 
 ```bash
+sudo apt update
 sudo apt install -y nodejs postgresql caddy
 sudo -u postgres createuser charm --pwprompt
 sudo -u postgres createdb charm -O charm
+```
+
+Node 需要 **≥ 20**。`apt` 里的版本可能偏旧，先确认：
+
+```bash
+node -v    # 低于 v20 就装 NodeSource 的源
 ```
 
 把仓库放到 `/opt/charm`，装依赖：
@@ -40,9 +60,36 @@ sudo -u charm tee /etc/charm/charm.env >/dev/null <<'EOF'
 DATABASE_URL=postgresql://charm:<密码>@127.0.0.1:5432/charm
 DEEPSEEK_API_KEY=<你的 Key>
 CHARM_INTERNAL_TOKEN=<至少 16 位随机串，网关与网页共用>
+CHARM_OWNER_TOKEN=<至少 24 位随机串>
 CHARM_TZ_OFFSET_MINUTES=480
 EOF
 ```
+
+生成两个随机串：
+
+```bash
+head -c 32 /dev/urandom | base64 | tr -d '/+='
+```
+
+### 为什么需要 `CHARM_OWNER_TOKEN`
+
+自建机器上**没有 Cursor 登录**。而配对设备的接口只允许「本人」调用——没有本人，就签不出第一个配对码，
+设备永远配不上，网页也打不开。这是死循环。
+
+所有者令牌就是这个安装的「本人」：装的时候生成一次，填进环境变量，之后网页和终端都用它。
+
+```bash
+# 网页：设置 › 所有者令牌，粘贴一次，存在浏览器 localStorage
+# 终端：每次请求带 Authorization
+curl -H "Authorization: Bearer $CHARM_OWNER_TOKEN" http://127.0.0.1:8787/v1/me
+```
+
+几条约束：
+
+- **它就是这个人**。谁拿到它谁就是所有者，所以只放环境变量，不要贴群、不要放截图、不要进 URL。
+- 少于 24 位会被当成未配置（而不是被接受）。
+- 换令牌等于换工作区——旧数据还在，新令牌看到的是干净的。所以**别随便轮换**，除非怀疑泄露。
+- 托管环境不需要它：那边有 Cursor 登录。
 
 **不要**把 `CHARM_DEVICE_TOKEN` 设成生产值：设备走配对令牌。那个变量只留给台面调试。
 

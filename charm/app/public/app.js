@@ -38,11 +38,62 @@ const mailLine = $("mailLine");
 const pairBtn = $("pairBtn");
 const pairLine = $("pairLine");
 const deviceList = $("deviceList");
+const ownerTokenInput = $("ownerTokenInput");
+const ownerTokenBtn = $("ownerTokenBtn");
+const ownerTokenLine = $("ownerTokenLine");
+const loginGate = $("loginGate");
+const gateToken = $("gateToken");
+const gateBtn = $("gateBtn");
+const gateLine = $("gateLine");
+const mainEl = document.querySelector("main.shell");
 const player = $("player");
 
 function apiBase() {
   return window.location.origin;
 }
+
+/**
+ * Owner token for a self-hosted deployment.
+ *
+ * A self-hosted box has no Cursor sign-in, so the web shell has no identity to
+ * send. The token from `/etc/charm/charm.env` is that identity; it is kept in
+ * localStorage and attached here rather than at ~40 call sites.
+ *
+ * Attached only for this origin's own API paths: sending it to any other host
+ * would leak the installation's only credential.
+ */
+const OWNER_TOKEN_KEY = "charm.ownerToken";
+
+function ownerToken() {
+  try {
+    return localStorage.getItem(OWNER_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setOwnerToken(value) {
+  try {
+    if (value) localStorage.setItem(OWNER_TOKEN_KEY, value);
+    else localStorage.removeItem(OWNER_TOKEN_KEY);
+  } catch {
+    /* private mode: the token simply will not persist */
+  }
+}
+
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (input, init = {}) => {
+  const url = typeof input === "string" ? input : input?.url || "";
+  const sameOrigin = url.startsWith("/") || url.startsWith(window.location.origin);
+  const isApi = /\/v1\/|\/api\//.test(url);
+  const token = ownerToken();
+  if (token && sameOrigin && isApi) {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has("authorization")) headers.set("authorization", `Bearer ${token}`);
+    return nativeFetch(input, { ...init, headers });
+  }
+  return nativeFetch(input, init);
+};
 
 /** Load deferred mascot frames after first paint so idle opens quickly. */
 function warmMascotFrames() {
@@ -123,10 +174,15 @@ async function refreshViewer() {
     const res = await fetch(`${apiBase()}/v1/me`, { cache: "no-store" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      viewerLine.textContent = "需要登录 Cursor 后才能使用";
+      // Not signed in. Show a gate instead of a page that looks usable but
+      // rejects every action: on a self-hosted box the browser has no Cursor
+      // session, and the only token input used to be buried in settings.
+      showLoginGate();
+      viewerLine.textContent = "未登录";
       viewerLine.className = "health bad";
       return;
     }
+    hideLoginGate();
     const label = data.name || data.email || "已登录";
     const note = data.simulated ? "（本地模拟身份）" : "";
     viewerLine.textContent = `登录身份：${label}${note}`;
@@ -144,6 +200,60 @@ async function refreshViewer() {
   } catch (err) {
     viewerLine.textContent = `身份检查失败：${err.message || err}`;
     viewerLine.className = "health bad";
+  }
+}
+
+/**
+ * The login gate.
+ *
+ * Hides `main` rather than overlaying it: a voice button that always fails is
+ * worse than no voice button. On a self-hosted box there is no Cursor session, so
+ * this is the only way in.
+ */
+function showLoginGate() {
+  if (!loginGate) return;
+  mainEl?.classList.add("needs-login");
+  loginGate.hidden = false;
+  gateToken?.focus();
+}
+
+function hideLoginGate() {
+  if (!loginGate) return;
+  loginGate.hidden = true;
+  mainEl?.classList.remove("needs-login");
+}
+
+async function submitGateToken() {
+  const value = (gateToken?.value || "").trim();
+  if (!value || !gateBtn) return;
+  gateBtn.disabled = true;
+  gateLine.textContent = "验证中…";
+  gateLine.className = "health";
+  try {
+    // Verify before storing: an unchecked token would leave the gate closed with
+    // no explanation after a reload.
+    const res = await fetch(`${apiBase()}/v1/me`, {
+      headers: { Authorization: `Bearer ${value}` },
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error("令牌无效");
+    setOwnerToken(value);
+    if (gateToken) gateToken.value = "";
+    hideLoginGate();
+    // Re-run everything that was rejected while unauthenticated, so the page does
+    // not stay half-empty after a successful login.
+    await refreshViewer();
+    await Promise.all([
+      refreshApprovals(),
+      refreshToday(),
+      refreshDevices(),
+      refreshMail(),
+    ]);
+  } catch (err) {
+    gateLine.textContent = `登录失败：${err.message || err}`;
+    gateLine.className = "health bad";
+  } finally {
+    gateBtn.disabled = false;
   }
 }
 
@@ -866,7 +976,49 @@ function refreshAnnouncementsLoop() {
   });
 }
 
+/**
+ * Owner token entry for a self-hosted box.
+ *
+ * Saving it does not trust the input: the next request either resolves or the
+ * identity checks below say so, which is why this re-runs the existing refreshers
+ * instead of claiming success on its own.
+ */
+ownerTokenBtn?.addEventListener("click", async () => {
+  const value = ownerTokenInput.value.trim();
+  if (!value) return;
+  ownerTokenBtn.disabled = true;
+  ownerTokenLine.textContent = "所有者令牌：验证中…";
+  ownerTokenLine.className = "health";
+  try {
+    const res = await fetch(`${apiBase()}/v1/me`, {
+      headers: { Authorization: `Bearer ${value}` },
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error("令牌不对或已失效");
+    setOwnerToken(value);
+    ownerTokenInput.value = "";
+    ownerTokenLine.textContent = "所有者令牌：已保存，这台设备以后自动登录。";
+    ownerTokenLine.className = "health ok";
+    await refreshViewer();
+    await refreshDevices();
+    await refreshToday();
+    await refreshApprovals();
+  } catch (err) {
+    ownerTokenLine.textContent = `所有者令牌：${err.message || err}`;
+    ownerTokenLine.className = "health bad";
+  } finally {
+    ownerTokenBtn.disabled = false;
+  }
+});
+
 bindHold();
+
+// The gate is the only way in on a self-hosted box; wire it before the first
+// refreshViewer() so an unauthenticated visit lands on a usable form.
+gateBtn?.addEventListener("click", submitGateToken);
+gateToken?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitGateToken();
+});
 refreshHealth();
 refreshViewer();
 refreshApprovals();

@@ -30,6 +30,32 @@
     </div>
 
     <main class="shell">
+      <!-- 未登录时挡在最前面。
+           自建服务器没有 Cursor 登录，浏览器里也没有令牌，所以必须有个显眼的
+           入口。原来只在「设置」里放了一个输入框，用户根本找不到，看到的就是
+           一个能看不能用的页面。 -->
+      <section id="loginGate" class="login-gate" hidden>
+        <h2>需要登录</h2>
+        <p>
+          这台服务器是自建的，需要一个<strong>所有者令牌</strong>才能使用。
+          它在你服务器的 <code>/etc/charm/charm.env</code> 里，变量名
+          <code>CHARM_OWNER_TOKEN</code>。
+        </p>
+        <label class="sr-only" for="gateToken">所有者令牌</label>
+        <input
+          id="gateToken"
+          type="password"
+          autocomplete="off"
+          placeholder="粘贴所有者令牌"
+        />
+        <button id="gateBtn" type="button" class="hold">登录</button>
+        <p id="gateLine" class="health"></p>
+        <p class="health">
+          在服务器上执行这条命令可以打印它：<br />
+          <code>grep CHARM_OWNER_TOKEN /etc/charm/charm.env</code>
+        </p>
+      </section>
+
       <header class="brand-stage">
         <h1 class="brand">D老师</h1>
         <p class="lede">按住说话，把事交给 D老师。</p>
@@ -217,6 +243,19 @@
           <button id="pairBtn" type="button" class="pair-btn">配对新设备</button>
           <p id="pairLine" class="health">设备令牌：还没有配对过设备。</p>
           <ul id="deviceList" class="device-list"></ul>
+        </div>
+        <div class="pairing">
+          <label class="sr-only" for="ownerTokenInput">所有者令牌</label>
+          <input
+            id="ownerTokenInput"
+            type="password"
+            autocomplete="off"
+            placeholder="自建服务器：粘贴所有者令牌（CHARM_OWNER_TOKEN）"
+          />
+          <button id="ownerTokenBtn" type="button" class="pair-btn">保存令牌</button>
+          <p id="ownerTokenLine" class="health">
+            自建服务器需要所有者令牌才能登录；托管环境不需要。
+          </p>
         </div>
         <p class="health">
           每轮对话会把你的话，以及本轮用到的记忆、提醒、日历与邮件摘要发给

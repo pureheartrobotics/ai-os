@@ -1,5 +1,6 @@
 import { getIdentity } from "../cursor/identity.js";
 import { authenticateDevice, bearerToken } from "./devices.mjs";
+import { isOwnerToken, ownerIdentity, ownerWorkspaceKey } from "./owner.mjs";
 import { workspaceKey } from "./workspace.mjs";
 
 /**
@@ -77,7 +78,22 @@ export async function requirePerson(requestOrReq) {
  */
 export async function requireCaller(requestOrReq) {
   const headers = requestOrReq?.headers || {};
-  const deviceToken = bearerToken(headers);
+  const presented = bearerToken(headers);
+
+  // The installation's own token: used by a self-hosted box where no Cursor
+  // sign-in exists. Checked before the device path because it is a person, and
+  // before the identity helper because that helper has nothing to verify here.
+  if (presented && isOwnerToken(presented)) {
+    return {
+      ok: true,
+      kind: "person",
+      owner: true,
+      userKey: ownerWorkspaceKey(),
+      identity: ownerIdentity(),
+    };
+  }
+
+  const deviceToken = presented;
   if (deviceToken) {
     const device = await authenticateDevice(deviceToken);
     if (device) {

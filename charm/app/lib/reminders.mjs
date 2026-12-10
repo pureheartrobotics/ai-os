@@ -225,7 +225,7 @@ export async function claimDueReminders(userKey, { now = new Date(), limit = 5, 
          set notified_at = now()
          where id = $2 and user_key = $1
            and notified_at is null
-           and due_at = $3::timestamptz
+           and date_trunc('milliseconds', due_at) = date_trunc('milliseconds', $3::timestamptz)
          returning id, text, when_text as "whenText", due_at as "dueAt"`,
         [userKey, row.id, currentIso]
       );
@@ -242,7 +242,7 @@ export async function claimDueReminders(userKey, { now = new Date(), limit = 5, 
       // The rule cannot produce another occurrence (bad data): retire it.
       await sql(
         `update charm_reminders set done = true, notified_at = now()
-         where id = $2 and user_key = $1 and notified_at is null and due_at = $3::timestamptz`,
+         where id = $2 and user_key = $1 and notified_at is null and date_trunc('milliseconds', due_at) = date_trunc('milliseconds', $3::timestamptz)`,
         [userKey, row.id, currentIso]
       );
       continue;
@@ -252,7 +252,7 @@ export async function claimDueReminders(userKey, { now = new Date(), limit = 5, 
        set due_at = $4::timestamptz, notified_at = null
        where id = $2 and user_key = $1
          and notified_at is null
-         and due_at = $3::timestamptz
+         and date_trunc('milliseconds', due_at) = date_trunc('milliseconds', $3::timestamptz)
        returning id, text, when_text as "whenText"`,
       [userKey, row.id, currentIso, next]
     );
