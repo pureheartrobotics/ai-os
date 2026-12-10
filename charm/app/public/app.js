@@ -38,11 +38,57 @@ const mailLine = $("mailLine");
 const pairBtn = $("pairBtn");
 const pairLine = $("pairLine");
 const deviceList = $("deviceList");
+const ownerTokenInput = $("ownerTokenInput");
+const ownerTokenBtn = $("ownerTokenBtn");
+const ownerTokenLine = $("ownerTokenLine");
 const player = $("player");
 
 function apiBase() {
   return window.location.origin;
 }
+
+/**
+ * Owner token for a self-hosted deployment.
+ *
+ * A self-hosted box has no Cursor sign-in, so the web shell has no identity to
+ * send. The token from `/etc/charm/charm.env` is that identity; it is kept in
+ * localStorage and attached here rather than at ~40 call sites.
+ *
+ * Attached only for this origin's own API paths: sending it to any other host
+ * would leak the installation's only credential.
+ */
+const OWNER_TOKEN_KEY = "charm.ownerToken";
+
+function ownerToken() {
+  try {
+    return localStorage.getItem(OWNER_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setOwnerToken(value) {
+  try {
+    if (value) localStorage.setItem(OWNER_TOKEN_KEY, value);
+    else localStorage.removeItem(OWNER_TOKEN_KEY);
+  } catch {
+    /* private mode: the token simply will not persist */
+  }
+}
+
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (input, init = {}) => {
+  const url = typeof input === "string" ? input : input?.url || "";
+  const sameOrigin = url.startsWith("/") || url.startsWith(window.location.origin);
+  const isApi = /\/v1\/|\/api\//.test(url);
+  const token = ownerToken();
+  if (token && sameOrigin && isApi) {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has("authorization")) headers.set("authorization", `Bearer ${token}`);
+    return nativeFetch(input, { ...init, headers });
+  }
+  return nativeFetch(input, init);
+};
 
 /** Load deferred mascot frames after first paint so idle opens quickly. */
 function warmMascotFrames() {
@@ -865,6 +911,41 @@ function refreshAnnouncementsLoop() {
     if (document.visibilityState === "visible") pollAnnouncements();
   });
 }
+
+/**
+ * Owner token entry for a self-hosted box.
+ *
+ * Saving it does not trust the input: the next request either resolves or the
+ * identity checks below say so, which is why this re-runs the existing refreshers
+ * instead of claiming success on its own.
+ */
+ownerTokenBtn?.addEventListener("click", async () => {
+  const value = ownerTokenInput.value.trim();
+  if (!value) return;
+  ownerTokenBtn.disabled = true;
+  ownerTokenLine.textContent = "所有者令牌：验证中…";
+  ownerTokenLine.className = "health";
+  try {
+    const res = await fetch(`${apiBase()}/v1/me`, {
+      headers: { Authorization: `Bearer ${value}` },
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error("令牌不对或已失效");
+    setOwnerToken(value);
+    ownerTokenInput.value = "";
+    ownerTokenLine.textContent = "所有者令牌：已保存，这台设备以后自动登录。";
+    ownerTokenLine.className = "health ok";
+    await refreshViewer();
+    await refreshDevices();
+    await refreshToday();
+    await refreshApprovals();
+  } catch (err) {
+    ownerTokenLine.textContent = `所有者令牌：${err.message || err}`;
+    ownerTokenLine.className = "health bad";
+  } finally {
+    ownerTokenBtn.disabled = false;
+  }
+});
 
 bindHold();
 refreshHealth();
