@@ -1,0 +1,51 @@
+[Unit]
+Description=Charm voice gateway (xiaozhi WebSocket)
+After=network-online.target charm-server.service
+Wants=network-online.target charm-server.service
+# Restart backoff belongs in [Unit]; systemd ignores these keys in [Service].
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=charm
+Group=charm
+WorkingDirectory=/opt/charm/charm/voice-gateway
+
+# Loopback only. Devices reach this through Caddy's /xiaozhi/v1/ route, so port
+# 8790 never has to be open on the firewall — the old compose file bound it to
+# 0.0.0.0, which put a long-lived audio socket on the public internet.
+Environment=NODE_ENV=production
+Environment=PORT=8790
+Environment=HOST=127.0.0.1
+Environment=CHARM_API_BASE=http://127.0.0.1:8787
+EnvironmentFile=/etc/charm/charm.env
+
+ExecStart=/usr/bin/env node src/server.mjs
+
+Restart=always
+RestartSec=3
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+MemoryMax=800M
+
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=charm-gateway
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,40 @@
+# Charm 反向代理
+#
+# 把 <你的域名> 换成实际域名。Caddy 会自动申请并续期证书。
+# 只有这台 Caddy 暴露到公网；charm-server(8787) 与 voice-gateway(8790) 都只听 127.0.0.1。
+#
+# 提交时本机没有 caddy 可执行文件，所以这份配置**未经 caddy validate 验证**。
+# 上线前先跑一次：
+#   sudo caddy validate --config /etc/caddy/Caddyfile
+
+<你的域名> {
+	encode zstd gzip
+
+	# 语音网关：小智设备的长连接 WebSocket。
+	# flush_interval -1 关掉响应缓冲，否则第一句语音会被攒到后面一起发。
+	handle /xiaozhi/v1/* {
+		reverse_proxy 127.0.0.1:8790 {
+			flush_interval -1
+		}
+	}
+
+	# 应用与静态页。语音回合是长请求，Caddy 默认不设响应超时，正好合适。
+	handle {
+		reverse_proxy 127.0.0.1:8787
+	}
+
+	log {
+		output file /var/log/caddy/charm-access.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+		# 默认格式不记录查询串，避免把设备令牌写进日志。
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+}

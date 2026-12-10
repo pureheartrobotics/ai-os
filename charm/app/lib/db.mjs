@@ -133,6 +133,18 @@ create table if not exists charm_pairing_attempts (
   window_start timestamptz not null default now(),
   attempts int not null default 0
 );
+create table if not exists charm_reminder_outbox (
+  id text primary key,
+  user_key text not null,
+  reminder_id text not null,
+  text text not null,
+  due_at timestamptz,
+  repeat_label text not null default '',
+  created_at timestamptz not null default now(),
+  delivered_at timestamptz
+);
+create index if not exists charm_reminder_outbox_user
+  on charm_reminder_outbox (user_key, created_at desc);
 `;
 /**
  * Additive migrations for databases created before a column existed.

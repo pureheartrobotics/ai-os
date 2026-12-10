@@ -1,0 +1,132 @@
+# Charm 自托管部署（阶段 B）
+
+把 `charm/app` 作为长驻 Node 服务跑，配本机 Postgres 与 Caddy，语音网关只在内网监听。
+这台机器替掉了无服务器形态的三个限制：没有 60 秒上限、有常驻调度器、进程可复用连接。
+
+```text
+                   ┌──────────────── 一台 2 vCPU / 4 GB ────────────────┐
+设备 / 网页 ──HTTPS─> Caddy :443 ──> charm-server :8787                    │
+                              └───> /xiaozhi/v1/ (WS) ──> voice-gateway :8790
+charm-server ── setInterval 30s ──> 写 charm_reminder_outbox ──┐          │
+voice-gateway ── 每 30s 领取 ─────────────────────────────────>┘          │
+                    └── charm-server ⇄ Postgres (本机, 每日 pg_dump) ─────┘
+```
+
+只有 Caddy 暴露到公网；`charm-server` 与 `voice-gateway` 都只监听 `127.0.0.1`。
+
+## 1. 一次性准备
+
+```bash
+sudo apt install -y nodejs postgresql caddy
+sudo -u postgres createuser charm --pwprompt
+sudo -u postgres createdb charm -O charm
+```
+
+把仓库放到 `/opt/charm`，装依赖：
+
+```bash
+cd /opt/charm/charm/app && npm ci --omit=dev
+cd /opt/charm/charm/voice-gateway && npm ci --omit=dev
+```
+
+## 2. 密钥
+
+只放在 `/etc/charm/charm.env`，权限 `600`、属主 `charm`：
+
+```bash
+sudo install -d -o charm -g charm -m 755 /etc/charm
+sudo install -o charm -g charm -m 600 /dev/null /etc/charm/charm.env
+sudo -u charm tee /etc/charm/charm.env >/dev/null <<'EOF'
+DATABASE_URL=postgresql://charm:<密码>@127.0.0.1:5432/charm
+DEEPSEEK_API_KEY=<你的 Key>
+CHARM_INTERNAL_TOKEN=<至少 16 位随机串，网关与网页共用>
+CHARM_TZ_OFFSET_MINUTES=480
+EOF
+```
+
+**不要**把 `CHARM_DEVICE_TOKEN` 设成生产值：设备走配对令牌。那个变量只留给台面调试。
+
+## 3. 起服务
+
+```bash
+sudo cp deploy/charm-server.service deploy/charm-gateway.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now charm-server charm-gateway
+curl -s localhost:8787/health
+```
+
+两个单元都已按「只读根 + 私有 tmp + 最小权限」写好，见同目录的两个 `.service` 文件。
+提交前用 `systemd-analyze verify` 校验过——它抓到过一个真 bug：`StartLimitIntervalSec`
+必须放在 `[Unit]`，放 `[Service]` 会被静默忽略，那套重启退避就完全不生效。
+
+改完单元后自己再跑一遍：
+
+```bash
+systemd-analyze verify deploy/charm-server.service deploy/charm-gateway.service
+```
+
+## 4. TLS 与反向代理
+
+```bash
+sudo cp deploy/Caddyfile /etc/caddy/Caddyfile   # 先把域名改成你的
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+```
+
+Caddy 负责证书与 HTTP→HTTPS 跳转。WebSocket 的 `/xiaozhi/v1/` 由 Caddy 透传到网关，
+所以设备只需要知道 `wss://<域名>/xiaozhi/v1/`，不必单独开端口。
+
+## 5. 备份
+
+```bash
+sudo cp deploy/charm-backup.sh /usr/local/bin/charm-backup
+sudo chmod +x /usr/local/bin/charm-backup
+sudo -u charm /usr/local/bin/charm-backup /var/backups/charm
+```
+
+建议加进 crontab（每日 03:20，保留 14 天）：
+
+```cron
+20 3 * * * charm /usr/local/bin/charm-backup /var/backups/charm >> /var/log/charm-backup.log 2>&1
+```
+
+**备份没验证过等于没有备份**。脚本本身有一组测试（用桩程序，不需要真 Postgres）：
+
+```bash
+charm/deploy/test-backup.sh
+```
+
+它验证三件容易写错的事：校验失败的 dump **不会**被改成正式文件名、失败时不留下临时文件、
+旧文件按天数清理。之后每月挑一份 dump 恢复到临时库再验一次真实链路：
+
+```bash
+createdb charm_restore_check
+pg_restore -d charm_restore_check /var/backups/charm/charm-<日期>.dump
+psql -d charm_restore_check -c 'select count(*) from charm_profile'
+dropdb charm_restore_check
+```
+
+## 6. 常驻服务多了什么
+
+| 能力 | 无服务器 | 本部署 |
+| --- | --- | --- |
+| 单次调用上限 | 60 秒 | 无（仍受各模型调用自己的超时约束） |
+| 提醒 | 设备在线才响 | 调度器每 30s 扫描，写进发件箱；网页与网关各自领取 |
+| 超时重试 | 超时后不再盲目重试（会顶到 60s） | 同一策略，但现在可以把 `CHARM_CHAT_TIMEOUT_MS` 放宽 |
+| 连接 | 每次新进程 | 复用 Postgres 连接池 |
+
+调度器与网关**都**能领取提醒，且都是 compare-and-swap，所以同时运行不会重复播报——
+测试 `charm/app/test/reminder-outbox.test.mjs` 专门覆盖了这个竞争。
+
+## 7. 与托管形态并存
+
+`charm/app/api/**` 原样保留了无服务器入口。两套可以同时跑（各自连自己的库，或共用同一个
+Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）。
+
+不要两套都连同一个库又都开调度器又都开网关——虽然领取是原子的不会重复播报，但会在审计里
+留下两倍的扫描痕迹，排查时容易误判。
+
+## 8. 回滚
+
+服务挂了就把 Caddy 指回托管域名，或直接 `systemctl stop charm-server`。
+数据在 Postgres 里，与托管形态的 `DATABASE_URL` 是同一套 schema，可以互导。

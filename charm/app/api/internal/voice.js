@@ -12,7 +12,8 @@ import {
 } from "../../lib/agent.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
 import { authenticateDevice } from "../../lib/devices.mjs";
-import { claimDueReminders, cancelReminder, completeReminder } from "../../lib/reminders.mjs";
+import { cancelReminder, completeReminder } from "../../lib/reminders.mjs";
+import { claimAnnouncementsForSpeech, scanAndEnqueue } from "../../lib/reminder-scan.mjs";
 import * as audit from "../../lib/audit.mjs";
 import { listGrants, revoke } from "../../lib/grants.mjs";
 
@@ -175,11 +176,24 @@ export default async function handler(req, res) {
       }
 
       if (action === "claim_reminders") {
-        // Called by the voice gateway on a timer. Claiming is atomic, so a
-        // reminder is spoken once even with several gateways connected.
+        // Claimed from the announcement outbox, not straight from the reminders
+        // table: the scheduler may already have taken it, and both paths must
+        // agree on who spoke it. Either way the claim is a compare-and-swap, so
+        // two gateways cannot both announce the same reminder.
         const userKey = requireUserKey(body.user_key);
-        const due = await claimDueReminders(userKey);
+        const due = await claimAnnouncementsForSpeech(userKey);
         sendJson(res, 200, { due });
+        return;
+      }
+
+      if (action === "scan_reminders") {
+        // Called by a scheduled process. Same claim path the gateway uses, so
+        // there is one implementation of "who gets this reminder".
+        const result = await scanAndEnqueue();
+        sendJson(res, 200, {
+          users: result.users,
+          queued: result.queued.length,
+        });
         return;
       }
 

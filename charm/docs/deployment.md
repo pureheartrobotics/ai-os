@@ -19,20 +19,24 @@ Muse 不是「一个后端」，是三层：
 
 ## 2. 现在跑在哪（事实）
 
-| 项 | 现状 | 出处 |
-| --- | --- | --- |
-| 网页 + API | 同一个无服务器项目，`public/` 静态页 + `api/**` 函数，`maxDuration: 60` | `charm/app/vercel.json` |
-| 数据库 | 平台注入 `DATABASE_URL` 的 Postgres；未配置时退回本地 PGlite | `charm/app/lib/db.mjs` |
-| 身份 | Cursor 登录 JWT → `workspaceKey()` | `charm/app/lib/auth.mjs` |
-| 语音长连接 | 无服务器接不了 WS，所以网关单独部署（容器） | `charm/voice-gateway/` |
-| 定时任务 | **没有调度器**：到期提醒由网关每 30s 拉一次 | `CHARM_REMINDER_POLL_MS` |
-| 限流 | 每用户每 60s 20 轮对话 / 40 次写入（存库，跨实例一致） | `lib/agent.mjs` |
+有两种形态，共用一张路由表；托管形态是当前线上，长驻形态是阶段 B 的产物（代码就绪，未上真机）。
 
-三处结构性缺口，都是「无服务器」直接带来的：
+| 项 | 托管（当前线上） | 长驻（阶段 B） | 出处 |
+| --- | --- | --- | --- |
+| 入口 | `public/` 静态 + `api/**` 函数 | `server.mjs` | `vercel.json` / `server.mjs` |
+| 单次调用 | `maxDuration: 60` | 无硬上限 | `vercel.json` |
+| 数据库 | 平台注入 `DATABASE_URL`；未配置退回 PGlite | 本机 Postgres | `lib/db.mjs` |
+| 身份 | Cursor 登录 JWT 或设备令牌 | 同左 | `lib/auth.mjs` |
+| 语音长连接 | 网关单独部署（无服务器接不了 WS） | Caddy 代理到内网网关 | `voice-gateway/` |
+| 定时任务 | 网页轮询即可；网关也会拉 | 服务内调度器每 30s 扫描 | `lib/reminder-scan.mjs` |
+| 限流 | 每分钟 20 轮 / 40 写，另加按日 400/400 | 同左 | `lib/agent.mjs` |
 
-1. **没有后台进程**。网关一停，提醒就不响；换台设备也要自己再拉一遍。
-2. **单次调用 60 秒封顶**。语音回合是 ASR → 模型 → TTS 串行，长回答会顶到上限。
-3. ~~**身份绑死在 Cursor**。硬件上没有浏览器登录态。~~ 已解决：设备配对（见下）。
+结构性缺口与现状：
+
+1. ~~**没有后台进程**，网关一停提醒就不响~~ → 已有发件箱 + 调度器；网页和网关都能消费。
+2. ~~**60 秒封顶**~~ → 长驻形态没有这个限制。托管形态仍受平台 60 秒约束，但真正的坑是
+   「超时后还重试 18 秒」，已改为超时不重试。
+3. ~~**身份绑死在 Cursor**~~ → 设备配对（一次性码 → 每设备令牌）。
 
 ### 身份问题已经解决了
 
@@ -57,36 +61,55 @@ Muse 不是「一个后端」，是三层：
 
 验收：安全审查三条清零；`charm/app` 241 项测试通过、`charm/voice-gateway` 63 项通过。
 
-### 阶段 B · 一台小机器装下控制面（推荐先做这个）
+### 阶段 B · 一台小机器装下控制面（已完成，未上真机）
 
-把 `charm/app` 以**长驻 Node 服务**部署（`local-preview.mjs` 的路由已经证明同一套 handler
-可以直接跑在 `http.createServer` 上），配一个 Postgres 和一个反向代理：
+`charm/app` 现在有两种运行形态，共用**同一张路由表**（`charm/app/src/routes.mjs`）和**同一套
+`api/**` handler**，所以 API 不会因为部署方式不同而分叉：
+
+| 形态 | 入口 | 用途 |
+| --- | --- | --- |
+| 无服务器 | `api/**` + `vercel.json` | 现在的托管环境，保留 |
+| 长驻 | `node server.mjs`（`npm run serve`） | 本机 Postgres + Caddy，无 60s 上限、带调度器 |
 
 ```text
-             ┌──────────────────── 一台 2 vCPU / 4 GB VM ────────────────────┐
-设备 / 网页 ──HTTPS──> Caddy (TLS, 限流) ──> charm-server (Node, 复用 api/**)
-                                     └────> Postgres (本机, 每日 pg_dump 到对象存储)
-小智设备 ────WSS──────> voice-gateway (容器, 已有 Dockerfile/compose)
-                                     └──── HTTP(X-Charm-Internal) ──> charm-server
-                                     └──── 每 30s 领取到期提醒 ─────> charm-server
+                   ┌──────────────── 一台 2 vCPU / 4 GB ────────────────┐
+设备 / 网页 ──HTTPS─> Caddy :443 ──> charm-server :8787                    │
+                              └───> /xiaozhi/v1/ (WS) ──> voice-gateway :8790
+charm-server ── setInterval 30s ──> charm_reminder_outbox ──┐             │
+voice-gateway ── 每 30s 领取 ──────────────────────────────>┘             │
+                    └── charm-server ⇄ Postgres (本机, 每日 pg_dump) ────┘
 ```
 
-具体清单：
+部署步骤、密钥、备份与回滚写在 [`charm/deploy/README.md`](../deploy/README.md)，
+systemd 单元与 Caddy 配置在同目录。
 
-| 事项 | 做法 | 为什么值得 |
-| --- | --- | --- |
-| 长驻服务 | 新增 `charm/app/server.mjs`（生产版 `local-preview`：真实鉴权、访问日志、优雅退出） | 摆脱 60s 上限，ASR/TTS 串行不再怕 |
-| 调度器 | 服务内起一个 `setInterval` 提醒领取器，网关保留「设备在线时优先本地播报」 | 提醒不再依赖网关存活 |
-| 数据库 | 本机 Postgres 16，`DATABASE_URL` 指向它；每日 `pg_dump` | 数据自己拿着，可迁移 |
-| TLS | Caddy 自动证书；`voice-gateway` 只监听内网，不直接暴露 8790 | 现在 compose 把网关绑 0.0.0.0 |
-| 密钥 | `.env` 600 权限 + systemd `LoadCredential=`；`DEEPSEEK_API_KEY` 只有出口模块能取 | 与现有 `lib/egress.mjs` 设计一致 |
-| 观测 | `/health` 已有；补一条「今日轮次/写入/DeepSeek 失败数」的计数日志，按天轮转 | 现在是盲飞 |
-| 备份 | Postgres 每日 dump + 每周恢复演练脚本 | 无服务器托管时这些平台代劳，自建就得自己担 |
+**提醒不再单点依赖网关。** 调度器把到点提醒写进 `charm_reminder_outbox`，网页与网关各自领取：
 
-估算（未询价，仅供选型）：2 vCPU / 4 GB / 40 GB 的云主机约 ¥70–150/月，对象存储备份几元/月。
-对比 Muse 那种「每用户一台 VM」，我们这一步是**所有用户共用一台**，隔离仍是逻辑隔离。
+- 网关不在线 → 网页开着就能收到并朗读；
+- 网页没开 → 网关会播；
+- 两个都在 → 两边都是 compare-and-swap，只有一个能拿到（`test/reminder-outbox.test.mjs`
+  专门覆盖这个竞争）；
+- 两个都不在 → 提醒留在库里（超过 6 小时的不补播），下次上线可见。
 
-验收：拔掉网关，提醒照样到点生成、设备重连后补播；一次长回答（>60s）能完整走完。
+**关于 60 秒上限，需要更正一处此前的说法。** 实际上 ASR(20s) + 对话(18s) 已经 38 秒，
+原来对话失败后还会**再重试一次 18 秒**，最坏 56 秒——离平台 60 秒只剩 4 秒。所以真正的风险
+不是「长回答超时」，而是「超时之后又重试」。现在改为：超时不重试，无工具可降级时不重试；
+各段超时也改成 `CHARM_CHAT_TIMEOUT_MS` / `CHARM_ASR_TIMEOUT_MS` / `CHARM_TTS_TIMEOUT_MS`
+可配（常驻形态没有 60 秒约束，可以放宽）。
+
+| 事项 | 状态 |
+| --- | --- |
+| 长驻服务（共享路由、访问日志、优雅退出） | 完成 |
+| 调度器 + 发件箱（网页与网关都可消费） | 完成 |
+| 超时重试策略修正 + 超时可配 | 完成 |
+| systemd 单元（`systemd-analyze verify` 通过） | 完成 |
+| 备份脚本（含桩程序测试） | 完成 |
+| Caddy 配置 | 已写，**未经 `caddy validate`**（本机没有 caddy） |
+| 观测指标（轮次/写入/失败计数日志） | **没做** |
+| 实际部署到一台机器 | **没做** |
+
+估算（未询价，仅供选型）：2 vCPU / 4 GB / 40 GB 的云主机约 ¥70–150/月。
+对比 Muse 那种「每用户一台 VM」，这一步是**所有用户共用一台**，隔离仍是逻辑隔离。
 
 ### 阶段 C · 才谈「每用户隔离」
 

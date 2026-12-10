@@ -25,6 +25,8 @@ const viewerLine = $("viewerLine");
 const usageLine = $("usageLine");
 const todaySection = $("today");
 const todayList = $("todayList");
+const dueSection = $("dueNow");
+const dueList = $("dueList");
 const grantsSection = $("grants");
 const grantList = $("grantList");
 const auditSection = $("audit");
@@ -801,6 +803,69 @@ pairBtn?.addEventListener("click", async () => {
   }
 });
 
+/**
+ * Due reminders.
+ *
+ * The server queues an announcement when a reminder comes due — whether or not a
+ * voice gateway is connected. This shell polls while it is open and acknowledges
+ * only after it has shown and spoken one, so a tab closed mid-render does not
+ * swallow the reminder.
+ */
+const ANNOUNCE_POLL_MS = 30_000;
+
+async function pollAnnouncements() {
+  if (state.busy || state.recording || player.src) return;
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/reminders/announcements`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const fresh = (data.announcements || []).filter((a) => !a.delivered);
+    if (!fresh.length) {
+      dueSection.hidden = true;
+      return;
+    }
+
+    dueList.innerHTML = "";
+    dueSection.hidden = false;
+    for (const item of fresh) {
+      const li = document.createElement("li");
+      li.textContent = item.text;
+      dueList.append(li);
+    }
+
+    setMood("speaking", "在说");
+    statusEl.textContent = "到点了";
+    replyEl.textContent = fresh.map((a) => a.text).join("；");
+    await speak(`提醒：${fresh.map((a) => a.text).join("；")}`);
+
+    // Acknowledge after speaking, so a failure to speak leaves it queued.
+    await fetch(`${apiBase()}/v1/me/reminders/announcements`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: fresh.map((a) => a.id) }),
+    }).catch(() => {});
+  } catch {
+    /* reminders are best-effort on the client; the server still has them queued */
+  }
+}
+
+/**
+ * Poll only while the tab is actually visible: a background tab that speaks
+ * would surprise the user, and the server keeps the announcement until delivered.
+ */
+function refreshAnnouncementsLoop() {
+  const tick = () => {
+    if (document.visibilityState === "visible") pollAnnouncements();
+  };
+  tick();
+  setInterval(tick, ANNOUNCE_POLL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") pollAnnouncements();
+  });
+}
+
 bindHold();
 refreshHealth();
 refreshViewer();
@@ -811,4 +876,5 @@ refreshMail();
 refreshGrants();
 refreshAudit();
 refreshDevices();
+refreshAnnouncementsLoop();
 setMood("idle", "待命");
