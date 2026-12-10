@@ -1205,3 +1205,12 @@ body {
 .login-gate .hold:disabled {
   opacity: 0.6;
 }
+
+/* 回复里的链接：手机上必须够大能点中 */
+.reply-link {
+  color: var(--brand-deep);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+  -webkit-tap-highlight-color: rgba(63, 120, 224, 0.2);
+}

@@ -443,7 +443,15 @@ const AUDIT_LABEL = {
 
 async function speak(text) {
   if (!text) return;
-  const sentences = splitSentences(text);
+  // Never read a URL aloud: "h t t p s colon slash slash" is worse than silence,
+  // and the link is already on screen to tap.
+  const speakable = String(text)
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/[（(]\s*[)）]/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (!speakable) return;
+  const sentences = splitSentences(speakable);
   if (!sentences.length) return;
   state.abortSpeech = false;
   for (const sentence of sentences) {
@@ -497,6 +505,42 @@ function playBlobAndWait(blob) {
   });
 }
 
+/**
+ * Render a reply, turning bare URLs into real links.
+ *
+ * The model writes plain text, so a restaurant page it found arrived as an
+ * unclickable string — on a phone that is the difference between "here is the
+ * booking page" and "go type this in by hand".
+ *
+ * Built with DOM nodes, never innerHTML: the URL comes from a model that has
+ * just read third-party pages, so it is untrusted input. `textContent` for the
+ * label and an allowlisted scheme for the href are what keep it from being an
+ * injection point.
+ */
+function renderReply(text) {
+  replyEl.textContent = "";
+  const urlPattern = /https?:\/\/[^\s<>"'，。、；：！？）】」』]+/g;
+  let last = 0;
+  for (const match of String(text).matchAll(urlPattern)) {
+    if (match.index > last) {
+      replyEl.append(document.createTextNode(String(text).slice(last, match.index)));
+    }
+    const href = match[0].replace(/[.,;:!?]+$/, "");
+    const a = document.createElement("a");
+    a.href = href;
+    a.textContent = href;
+    a.target = "_blank";
+    // noreferrer: do not leak the app URL to wherever the link goes.
+    a.rel = "noopener noreferrer";
+    a.className = "reply-link";
+    replyEl.append(a);
+    last = match.index + match[0].length;
+  }
+  if (last < String(text).length) {
+    replyEl.append(document.createTextNode(String(text).slice(last)));
+  }
+}
+
 async function sendText(text) {
   const trimmed = text.trim();
   if (!trimmed || state.busy) return;
@@ -514,7 +558,7 @@ async function sendText(text) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(detailMessage(data, res.statusText));
-    replyEl.textContent = data.reply || "（没有回复）";
+    renderReply(data.reply || "（没有回复）");
     setMood("idle", "待命");
     await refreshApprovals();
     await speak(data.reply);
@@ -676,7 +720,7 @@ async function stopRecordingAndSend() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(detailMessage(data, res.statusText));
     transcriptEl.textContent = data.transcript || "";
-    replyEl.textContent = data.reply || "（没有回复）";
+    renderReply(data.reply || "（没有回复）");
     setMood("idle", "待命");
     await refreshApprovals();
     await speak(data.reply);
