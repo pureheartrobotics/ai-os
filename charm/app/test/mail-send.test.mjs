@@ -96,3 +96,33 @@ test("sending can never be auto-approved by a standing grant", async () => {
   const { __neverAutoForTests } = await import("../lib/agent.mjs");
   assert.ok(__neverAutoForTests.has("mail_send"), "a grant must never send mail silently");
 });
+
+test("the owner token identity owns the mailbox even without an email", async () => {
+  // Live failure: a self-hosted box has no sign-in, so the owner identity carries
+  // no email and mailConfigFor's address comparison rejected the only real user
+  // with "not-owner" — the inbox and sending were both unusable.
+  const { mailConfigFor } = await import("../lib/mail.mjs");
+  const env = {
+    MAIL_IMAP_USER: "owner@qq.com",
+    MAIL_IMAP_PASSWORD: "pw",
+    CHARM_MAIL_OWNER_EMAIL: "owner@qq.com",
+  };
+
+  const owner = { owner: true, email: "", workspaceKey: "owner_abc" };
+  const config = mailConfigFor(owner, env);
+  assert.equal(config.configured, true, "the owner token must satisfy ownership");
+  assert.equal(config.user, "owner@qq.com");
+
+  // A caller who is not the owner is still refused, or the fix would be a hole.
+  assert.equal(mailConfigFor({ email: "", workspaceKey: "x" }, env).reason, "not-owner");
+  assert.equal(
+    mailConfigFor({ email: "someone@else.com", workspaceKey: "x" }, env).reason,
+    "not-owner"
+  );
+
+  // And an email match still works for a hosted identity.
+  assert.equal(
+    mailConfigFor({ email: "owner@qq.com", workspaceKey: "x" }, env).configured,
+    true
+  );
+});

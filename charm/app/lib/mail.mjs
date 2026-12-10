@@ -82,6 +82,13 @@ export function mailConfigFor(identity, env = process.env) {
   const config = mailConfig(env);
   if (!config.configured) return config;
 
+  // The installation owner is the person who holds CHARM_OWNER_TOKEN. On a
+  // self-hosted box that identity carries no email (there is no sign-in to read
+  // one from), so comparing addresses alone left the only real user locked out
+  // with "not-owner". The owner token is the strongest identity this deployment
+  // has, so it satisfies ownership directly.
+  if (identity?.owner === true) return config;
+
   const email = String(identity?.email || "").trim().toLowerCase();
   if (config.ownerEmail && email && email === config.ownerEmail) return config;
   // A workspace named by key is also the owner (voice-only deployments have no
