@@ -146,8 +146,8 @@ body {
 
 .orb {
   position: relative;
-  width: min(64vw, 15rem);
-  height: min(64vw, 15rem);
+  width: min(76vw, 18rem);
+  height: min(76vw, 18rem);
   display: grid;
   place-items: center;
 }
@@ -251,21 +251,22 @@ body {
 .m-waves,
 .m-dots,
 .m-burst,
-.m-mouth-open,
-.m-mouth-open-tongue,
+.m-mouth-small,
+.m-mouth-talk,
 .m-mouth-frown {
   opacity: 0;
+}
+
+/* 常态是张嘴笑（带小虎牙），其它表情叠在上面 */
+.m-mouth-default {
+  opacity: 1;
 }
 
 .m-waves,
 .m-burst,
 .m-dots,
-.m-mouth {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.m-mouth-open {
+.m-mouth,
+.m-mouth-talk {
   transform-box: fill-box;
   transform-origin: center;
 }
@@ -294,18 +295,14 @@ body {
   transform: rotate(-4deg) scale(1.04);
 }
 
-.orb.listening .m-mouth-smile {
+/* Listening keeps a small, still mouth: it is paying attention, not talking.
+   Speaking is the one that animates, so the two are never ambiguous. */
+.orb.listening .m-mouth-default {
   opacity: 0;
 }
 
-/* Listening keeps a small, still mouth: it is paying attention, not talking.
-   Speaking is the one that animates, so the two are never ambiguous. */
-.orb.listening .m-mouth-open,
-.orb.listening .m-mouth-open-tongue {
+.orb.listening .m-mouth-small {
   opacity: 1;
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: scale(0.7);
 }
 
 .orb.listening .m-brows {
@@ -340,12 +337,10 @@ body {
 }
 
 /* 视线偏上：思考时的经典表现 */
-.orb.thinking .m-eye > ellipse:nth-child(3),
-.orb.thinking .m-eye > circle:nth-child(4),
-.orb.thinking .m-eye > circle:nth-child(5) {
+.orb.thinking .m-pupil {
   transform-box: fill-box;
   transform-origin: center;
-  transform: translateY(-2px);
+  transform: translateY(-3px);
 }
 
 .orb.thinking .m-brows {
@@ -354,29 +349,28 @@ body {
   transform: translateY(-1.5px);
 }
 
-/* ---------- 状态：在说（嘴开合 + 头轻微晃动） ---------- */
-
-.orb.speaking .m-mouth-smile {
+.orb.thinking .m-mouth-default {
   opacity: 0;
 }
 
-.orb.speaking .m-mouth-open {
+.orb.thinking .m-mouth-small {
+  opacity: 1;
+}
+
+/* ---------- 状态：在说（嘴开合 + 头轻微晃动） ---------- */
+
+.orb.speaking .m-mouth-default {
+  opacity: 0;
+}
+
+.orb.speaking .m-mouth-talk {
   opacity: 1;
   animation: talk 320ms ease-in-out infinite;
-}
-.orb.speaking .m-mouth-open-tongue {
-  opacity: 1;
-  animation: talkTongue 320ms ease-in-out infinite;
 }
 
 @keyframes talk {
   0%, 100% { transform: scaleY(1) scaleX(1); }
   50% { transform: scaleY(1.35) scaleX(1.06); }
-}
-
-@keyframes talkTongue {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(1.5px); }
 }
 
 .orb.speaking .m-burst {
@@ -409,7 +403,7 @@ body {
 
 /* The wobble is transient; the face has to stay different, or a screenshot taken
    a second later looks identical to "idle" and the user cannot tell it failed. */
-.orb.error .m-mouth-smile {
+.orb.error .m-mouth-default {
   opacity: 0;
 }
 
@@ -747,8 +741,7 @@ body {
   .ripple,
   .bubble,
   .orb.thinking .m-dots circle,
-  .orb.speaking .m-mouth-open,
-  .orb.speaking .m-mouth-open-tongue,
+  .orb.speaking .m-mouth-talk,
   .orb.speaking .m-burst,
   .orb.listening .m-waves {
     animation: none !important;
@@ -759,8 +752,7 @@ body {
   .orb.speaking .m-burst {
     opacity: 0.9;
   }
-  .orb.speaking .m-mouth-open,
-  .orb.speaking .m-mouth-open-tongue {
+  .orb.speaking .m-mouth-talk {
     opacity: 1;
   }
 }
