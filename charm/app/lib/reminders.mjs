@@ -118,19 +118,40 @@ function firstOccurrenceForRepeat(whenText, rule, { now, offsetMinutes }) {
 }
 
 /** Store a reminder, computing due_at when the wording allows it. */
+/**
+ * Work out a reminder's first occurrence and repeat rule in one step.
+ *
+ * Exported so the same answer is used wherever a reminder's time matters: storing
+ * it, and deciding whether it is even storable. A plain resolver cannot see
+ * "每天八点" — it has a clock but no date — and treating that as unparseable would
+ * silently drop every repeating reminder.
+ *
+ * @returns {{ dueAt: string|null, rule: object|null, allDay: boolean, adjusted: string|null }}
+ */
+export function resolveReminderTime(whenText, { now = new Date(), offsetMinutes = 480 } = {}) {
+  const raw = String(whenText || "").trim();
+  if (!raw) return { dueAt: null, rule: null, allDay: false, adjusted: null };
+
+  const rule = parseRecurrence(raw);
+  const resolved = rule
+    ? firstOccurrenceForRepeat(raw, rule, { now, offsetMinutes })
+    : resolveWhen(raw, { now, offsetMinutes });
+
+  const dueAt = resolved ? resolved.iso : null;
+  return {
+    dueAt,
+    // A repeat rule with no starting time cannot step forward, so it is dropped:
+    // a dormant reminder beats one that fires at an invented time.
+    rule: dueAt ? rule : null,
+    allDay: resolved?.allDay ?? false,
+    adjusted: resolved?.adjusted || null,
+  };
+}
+
 export async function addReminder(userKey, { text, when, offsetMinutes = 480, now = new Date() }) {
   const id = `rem_${randomBytes(5).toString("hex")}`;
   const whenText = String(when || "").slice(0, 120);
-
-  const rule = parseRecurrence(whenText);
-  const resolved = rule
-    ? firstOccurrenceForRepeat(whenText, rule, { now, offsetMinutes })
-    : resolveWhen(whenText, { now, offsetMinutes });
-  const dueAt = resolved ? resolved.iso : null;
-
-  // A repeat rule without a starting time cannot step forward, so drop it: a
-  // dormant reminder is better than one that fires at an invented time.
-  const effectiveRule = dueAt ? rule : null;
+  const { dueAt, rule, allDay, adjusted } = resolveReminderTime(whenText, { now, offsetMinutes });
 
   await sql(
     `insert into charm_reminders (id, user_key, text, when_text, due_at, repeat_rule)
@@ -141,7 +162,7 @@ export async function addReminder(userKey, { text, when, offsetMinutes = 480, no
       String(text || "").slice(0, 500),
       whenText,
       dueAt,
-      effectiveRule ? JSON.stringify(effectiveRule) : null,
+      rule ? JSON.stringify(rule) : null,
     ]
   );
 
@@ -150,11 +171,10 @@ export async function addReminder(userKey, { text, when, offsetMinutes = 480, no
     text,
     when: whenText,
     dueAt,
-    // Surfaced so the caller can tell the user we shifted a past weekday forward.
-    adjusted: resolved?.adjusted || null,
-    allDay: resolved?.allDay ?? false,
-    repeat: effectiveRule,
-    repeatLabel: describeRecurrence(effectiveRule),
+    adjusted,
+    allDay,
+    repeat: rule,
+    repeatLabel: describeRecurrence(rule),
   };
 }
 

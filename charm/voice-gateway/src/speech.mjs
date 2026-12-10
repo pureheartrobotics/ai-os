@@ -190,6 +190,19 @@ export function rememberedLine(intent) {
 }
 
 /**
+ * The line to say when a reminder needs a real time before it can be saved.
+ *
+ * Mirrors the app's wording: a reminder with no time is asked about, never stored
+ * silently, because it would never ring.
+ */
+export function clarificationLine(untimed = []) {
+  const first = untimed[0]?.text || "";
+  const subject = first ? `「${first}」` : "这条提醒";
+  const more = untimed.length > 1 ? `（另外 ${untimed.length - 1} 条也一样）` : "";
+  return `这条我先没存：${subject}还没有具体时间，到点没法提醒你${more}。你想定在什么时候？`;
+}
+
+/**
  * What to say after a memory/reminder write is approved or denied.
  *
  * Three distinct outcomes need three distinct sentences: a denied write, a

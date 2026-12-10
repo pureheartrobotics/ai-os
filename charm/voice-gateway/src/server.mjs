@@ -4,6 +4,7 @@ import { EnergyVad } from "./vad.mjs";
 import { createEchoCanceller } from "./aec.mjs";
 import {
   AudioPacer,
+  clarificationLine,
   completionReply,
   confirmationLine,
   followUpPrompt,
@@ -169,14 +170,26 @@ async function handleTurn(ws, session, userKey, transcript) {
     const { actions } = extractActions(full);
     if (actions.length && session.abortGen === gen) {
       try {
-        await charmApi("actions", {
+        const queued = await charmApi("actions", {
           method: "POST",
           body: { user_key: userKey, actions },
         });
-        log("queued approval", actions[0].summary);
-        await speakChunks(ws, session, [
-          `这条要你确认一下：${actions[0].summary}。说「确认」我就记下。`,
-        ]);
+
+        // A reminder with no usable time was not stored. Ask for the time now,
+        // rather than promising a reminder that could never ring. The sentence
+        // comes from the app so the voice and web paths cannot drift apart.
+        const needsTime = queued?.clarification_needed || [];
+        if (needsTime.length) {
+          log("clarification needed", needsTime[0]?.when || "(empty)");
+          await speakChunks(ws, session, [
+            queued?.clarification_text || clarificationLine(needsTime),
+          ]);
+        } else if ((queued?.pending_approvals || []).length) {
+          log("queued approval", actions[0].summary);
+          await speakChunks(ws, session, [
+            `这条要你确认一下：${actions[0].summary}。说「确认」我就记下。`,
+          ]);
+        }
       } catch (e) {
         log("actions", e.message);
       }

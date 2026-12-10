@@ -1,12 +1,14 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 
 import {
+  clarificationLine,
   enqueueApprovals,
   getTurnContext,
   listPendingApprovals,
   resolveApproval,
   takeTurn,
   takeWrite,
+  untimedReminderRequests,
 } from "../../lib/agent.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
 import { claimDueReminders, cancelReminder, completeReminder } from "../../lib/reminders.mjs";
@@ -78,10 +80,18 @@ export default async function handler(req, res) {
       if (action === "actions") {
         const userKey = requireUserKey(body.user_key);
         const actions = Array.isArray(body.actions) ? body.actions.slice(0, 5) : [];
+        // A reminder with no usable time is not queued: the caller must ask the
+        // user, so it is reported back rather than silently dropped. The sentence
+        // is built here so the voice gateway and the web shell say the same thing.
+        const clarification = untimedReminderRequests(actions);
         const ids = await enqueueApprovals(userKey, actions, {
           sessionId: body.session_id || null,
         });
-        sendJson(res, 200, { pending_approvals: ids });
+        sendJson(res, 200, {
+          pending_approvals: ids,
+          clarification_needed: clarification,
+          clarification_text: clarification.length ? clarificationLine(clarification) : "",
+        });
         return;
       }
 
@@ -104,7 +114,10 @@ export default async function handler(req, res) {
           since: body.since,
           until: body.until,
         });
-        sendJson(res, 200, { entries });
+        // Counts travel with the entries so a caller can answer "how much of
+        // this happened" without paging the whole trail.
+        const counts = await audit.summarize(userKey, { since: body.since });
+        sendJson(res, 200, { entries, counts });
         return;
       }
 

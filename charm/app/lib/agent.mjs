@@ -2,8 +2,15 @@ import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
-import { addReminder, listUntimedReminders, listUpcomingReminders, scheduleReminder } from "./reminders.mjs";
+import {
+  addReminder,
+  listUntimedReminders,
+  listUpcomingReminders,
+  resolveReminderTime,
+  scheduleReminder,
+} from "./reminders.mjs";
 import { neutralizeField } from "./untrusted.mjs";
+import { resolveWhen } from "./when.mjs";
 import * as audit from "./audit.mjs";
 import * as egress from "./egress.mjs";
 import { createTaint, mayUseWebTools, taintIfSuspicious } from "./taint.mjs";
@@ -288,6 +295,35 @@ export function parseActions(text) {
 }
 
 /**
+ * Reminder requests whose time cannot be pinned down.
+ *
+ * These are not stored and not queued: a reminder nobody times will never ring, so
+ * saving it silently would leave the user waiting for a sound that cannot come.
+ * The right move is to ask, now, while the request is still in the room.
+ */
+export function untimedReminderRequests(actions, { now = new Date(), offsetMinutes = 480 } = {}) {
+  const out = [];
+  for (const a of actions) {
+    if (a.name !== "reminders_add") continue;
+    const when = String(a.payload?.when || "").trim();
+    // Use the same resolver that storing would use, so the two can never disagree
+    // about whether a phrase like "每天八点" counts as a real time.
+    if (resolveReminderTime(when, { now, offsetMinutes }).dueAt) continue;
+    out.push({ text: String(a.payload?.text || ""), when });
+  }
+  return out;
+}
+
+/** The line to say when a reminder needs a real time before it can be saved. */
+export function clarificationLine(untimed = []) {
+  if (!untimed.length) return "";
+  const first = untimed[0].text;
+  const subject = first ? `「${first}」` : "这条提醒";
+  const more = untimed.length > 1 ? `（另外 ${untimed.length - 1} 条也一样）` : "";
+  return `这条我先没存：${subject}还没有具体时间，到点没法提醒你${more}。你想定在什么时候？`;
+}
+
+/**
  * Turn the model's requested writes into either a pending approval or an
  * immediately-applied action, depending on standing grants.
  *
@@ -313,6 +349,22 @@ export async function enqueueApprovals(userKey, actions, { sessionId = null } = 
   for (const a of actions) {
     const { connector, action } = CONNECTOR_FOR[a.name] || {};
     if (!connector) continue;
+
+    // A reminder with no usable time is never queued. Storing it would mean
+    // promising a sound that cannot come; the caller asks the user instead.
+    if (a.name === "reminders_add") {
+      const when = String(a.payload?.when || "").trim();
+      const resolved = resolveReminderTime(when);
+      if (!resolved.dueAt) {
+        await audit.record(userKey, "clarification_needed", {
+          connector,
+          action,
+          summary: a.summary,
+          detail: { reason: "unparsed-time", when },
+        });
+        continue;
+      }
+    }
 
     const covering = await findGrant(userKey, { connector, action, sessionId });
     if (covering) {
@@ -492,8 +544,16 @@ export async function runTurn(userKey, userText) {
     }
 
     const actions = parseActions(raw);
-    const reply = stripActions(raw) || "好的。";
+    const baseReply = stripActions(raw) || "好的。";
+
+    // A reminder with no usable time is asked about now, not stored. Saving it
+    // would promise a sound that cannot come.
+    const needsTime = untimedReminderRequests(actions);
     const pending = actions.length ? await enqueueApprovals(userKey, actions) : [];
+
+    const reply = needsTime.length
+      ? [baseReply, clarificationLine(needsTime)].filter(Boolean).join("\n")
+      : baseReply;
 
     if (taint.isTainted()) {
       // Record it: "why didn't it search?" should have an answer.
@@ -506,6 +566,7 @@ export async function runTurn(userKey, userText) {
     return {
       reply,
       pending_approvals: pending,
+      clarification_needed: needsTime,
       tool_trace: actions.map((a) => ({ name: a.name, pending: true })),
       sample_mode: !KEY_AVAILABLE,
       used_web_tools: useTools,
@@ -515,11 +576,16 @@ export async function runTurn(userKey, userText) {
   }
 
   const actions = parseActions(raw);
-  const reply = stripActions(raw) || "好的。";
+  const baseReply = stripActions(raw) || "好的。";
+  const needsTime = untimedReminderRequests(actions);
   const pending = actions.length ? await enqueueApprovals(userKey, actions) : [];
+  const reply = needsTime.length
+    ? [baseReply, clarificationLine(needsTime)].filter(Boolean).join("\n")
+    : baseReply;
   return {
     reply,
     pending_approvals: pending,
+    clarification_needed: needsTime,
     tool_trace: actions.map((a) => ({ name: a.name, pending: true })),
     sample_mode: !KEY_AVAILABLE,
     used_web_tools: false,
