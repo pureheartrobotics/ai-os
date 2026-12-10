@@ -10,6 +10,7 @@ import {
   releaseMailOwner,
   resolveImapHost,
 } from "../../lib/mail.mjs";
+import { sendConfig } from "../../lib/mail-send.mjs";
 
 /**
  * Mailbox status. Read-only by construction: GET returns a summary, DELETE drops
@@ -59,7 +60,10 @@ export default async function handler(req, res) {
       sendJson(res, 200, {
         configured: true,
         provider: config.host,
-        capabilities: { read: true, send: false, modify: false },
+        // Reflected from the real switch rather than hardcoded: it reported
+        // "send: false" even when sending was configured, so the client could
+        // never tell whether mail could be sent at all.
+        capabilities: { read: true, send: sendConfig().configured, modify: false },
         // Whether the model may see senders and subjects is an explicit opt-in.
         model_can_see_messages: Boolean(config.allowModel),
         ok: summary.ok,
