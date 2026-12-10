@@ -32,12 +32,14 @@ export function contextPrompt(profile, memory, calendar = "", mail = "", reminde
   [[ACTION:memory_append|一句话]]
   [[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]
   [[ACTION:reminder_schedule|提醒原文|时间]]
+  [[ACTION:mail_send|收件人邮箱|主题|正文]]
 - memory_append 只写一条长期有用的事实（不超过 24 字）；寒暄和一次性请求不要写。
 - calendar_add 的时间优先写成 YYYY-MM-DD HH:MM；用户只说「明天」「周五」也可以照原话写。
 - reminders_add 的时间照原话写即可（「明天下午三点」「周五晚上」都认）；「晚点」「有空的时候」这种要先问清。
 - 用户说要反复提醒（「每天八点」「每个工作日九点」「每周一三五」「每月15号」）时，原样写进时间，系统存成一条重复提醒，不要拆成多条。
 - 想给一条没有时间的旧提醒补时间（「买菜那件定在周六上午」）用 reminder_schedule，第一个字段要能和那条原文对上。
 - 用户问日程时看下面「最近日程」，不要编造。
+- 发信：草拟好并输出 mail_send 动作，但**必须等用户确认**，你不能自己发出去。收件人必须是完整邮箱；只知道名字时先问地址，不要猜。不要主动发信。
 - 邮件只能读：拿不到正文，也不能回复、删除或标记已读。用户要发信时说明做不到。
 - 这些写入要用户确认后才生效，不要说你已经写好了。
 

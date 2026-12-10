@@ -18,6 +18,7 @@ import * as egress from "./egress.mjs";
 import { createTaint, mayUseWebTools, taintIfSuspicious } from "./taint.mjs";
 import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs";
 import { recordModelCall } from "./metrics.mjs";
+import { sendMail, sendConfig } from "./mail-send.mjs";
 import {
   cachedSummary,
   mailConfig,
@@ -291,6 +292,17 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
   const today = localDateString(now.toISOString(), TZ_OFFSET_MINUTES);
   const weekday = WEEKDAYS[new Date(now.getTime() + TZ_OFFSET_MINUTES * 60_000).getUTCDay()];
   const dateSection = `\n今天日期：${today}（${weekday}）\n`;
+  // Sending is an operator switch. Telling the model it can send when it cannot
+  // makes it promise an action that will fail at approval time.
+  const canSend = sendConfig().configured;
+  const mailRule = canSend
+    ? `- 邮件：能读（只有发件人和主题，拿不到正文），也能**发**。
+- 用户要发信时，草拟好后在回复末尾单独一行输出：[[ACTION:mail_send|收件人邮箱|主题|正文]]
+  正文里不要换行，用句号分隔。收件人必须写成完整邮箱地址；用户只给了名字就又没记录过地址时，
+  先问他要邮箱，不要猜。
+- 发信**必须经用户确认**，你无法自己发出去。所以要说「我拟好了，确认后发送」，不要说你已经发了。
+- 不要主动发信。只有用户明确要求发邮件时才用这个动作。`
+    : `- 邮件只能读：你拿不到正文，也**不能回复、删除或标记已读**。用户要发信时说明现在做不到。`;
   const memorySection = memoryBlock ? `\n## 长期记忆\n${memoryBlock}\n` : "";
   // Always present, even when empty: an omitted section reads as "no information",
   // which invites invention. With this missing the model produced three plausible
@@ -308,13 +320,14 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
   [[ACTION:memory_append|一句话]]
   [[ACTION:calendar_add|标题|YYYY-MM-DD HH:MM|地点]]
   [[ACTION:reminder_schedule|提醒原文|YYYY-MM-DD HH:MM]]
+  [[ACTION:mail_send|收件人邮箱|主题|正文]]
 - memory_append 只写一条长期有用的事实（不超过 24 字），不要把整句话抄进去；寒暄、一次性请求不要写。
 - calendar_add 的时间优先写成 YYYY-MM-DD HH:MM（24 小时制）；用户只说「明天」「周五」也可以照原话写。
 - reminders_add 的时间照原话写即可（「明天下午三点」「周五晚上」都认），但「晚点」「有空的时候」这种系统无法解析，要先问清具体时间。
 - 用户说要**反复**提醒（「每天八点叫我」「每个工作日九点」「每周一三五」「每月15号」）时，把这种说法原样写进时间，系统会存成一条重复提醒；不要拆成多条一次性提醒。
 - 若用户想给某条**没有时间的旧提醒**补上时间（例如「买菜那件定在周六上午」），用 reminder_schedule，第一个字段要能与那条提醒的原文对上。
 - 用户问日程时直接看下面「最近日程」，不要编造。
-- 邮件只能读：你拿不到正文，也**不能回复、删除或标记已读**。用户要发信时说明现在做不到。
+${mailRule}
 - 不要假装已经完成尚未确认的写入。
 
 ## 推荐与挑选（餐厅、酒店、店铺、航班、商品）
@@ -350,7 +363,7 @@ ${memorySection}${calendarSection}${reminderSection}${mailSection}`;
 }
 
 const ACTION_RE =
-  /\[\[ACTION:(notes_write|reminders_add|memory_append|calendar_add|reminder_schedule)\|([^\]]*)\]\]/g;
+  /\[\[ACTION:(notes_write|reminders_add|memory_append|calendar_add|reminder_schedule|mail_send)\|([^\]]*)\]\]/g;
 
 /** Which stored connector each action writes to. */
 const CONNECTOR_FOR = {
@@ -360,7 +373,20 @@ const CONNECTOR_FOR = {
   calendar_add: { connector: "calendar", action: "add" },
   // Give an existing, untimed reminder a real time so it can ring.
   reminder_schedule: { connector: "reminders", action: "schedule" },
+  mail_send: { connector: "mail", action: "send" },
 };
+
+/**
+ * Actions that can never be auto-applied by a standing grant.
+ *
+ * Sending mail leaves the machine and cannot be recalled, so "always allow" is
+ * not offered for it: the user sees the recipient before anything is sent. This
+ * is checked by name rather than by connector so a future connector cannot
+ * accidentally inherit the exemption.
+ */
+const NEVER_AUTO = new Set(["mail_send"]);
+/** Exposed so the "never auto-send" rule can be asserted, not just documented. */
+export const __neverAutoForTests = NEVER_AUTO;
 
 export function stripActions(text) {
   // Fence markers are an internal format: they delimit third-party text in the
@@ -419,6 +445,19 @@ export function parseActions(text) {
         name,
         payload: { match, when },
         summary: `给「${match}」定时间：${when || "未指定"}`,
+      });
+    } else if (name === "mail_send") {
+      // Format: mail_send|to|subject|body. The body is last and may contain "|".
+      out.push({
+        name,
+        payload: {
+          to: parts[0] || "",
+          subject: parts[1] || "",
+          body: parts.slice(2).join("|") || "",
+        },
+        // The summary is what the approval card shows, so it must name the
+        // recipient: that line is the user's last chance to catch a wrong address.
+        summary: `发邮件给 ${parts[0] || "（未写收件人）"}：${parts[1] || "（无主题）"}`,
       });
     }
   }
@@ -505,7 +544,10 @@ export async function enqueueApprovals(
     }
 
     const covering = await findGrant(userKey, { connector, action, sessionId });
-    if (covering && !tainted) {
+    // A standing grant may cover repeats of a write the user already approved,
+    // but never sending: see NEVER_AUTO. The card still shows the recipient.
+    const autoOk = covering && !tainted && !NEVER_AUTO.has(a.name);
+    if (autoOk) {
       const item = { connector, action, payload: a.payload, summary: a.summary };
       const applied = await applyApproval(userKey, item);
       await audit.record(userKey, "auto_allowed", {
@@ -1068,6 +1110,24 @@ async function applyApproval(userKey, item) {
       await putMemory(userKey, merged.memory);
     }
     return { ok: true, kind: merged.kind, saved: merged.text };
+  }
+  if (item.connector === "mail" && item.action === "send") {
+    // Sent here, at approval time — never at draft time. The whole point of
+    // queueing is that the message does not leave until a person says so.
+    const result = await sendMail(userKey, {
+      to: payload.to,
+      subject: payload.subject,
+      body: payload.body,
+    });
+    if (!result.ok) return { ok: false, reason: result.reason };
+    await audit.record(userKey, "mail_sent", {
+      connector: "mail",
+      action: "send",
+      summary: `已发送：${result.subject}`,
+      decision: "allowed",
+      detail: { to: result.to, messageId: result.messageId },
+    });
+    return { ok: true, sent: result };
   }
   return { ok: false, error: "unknown" };
 }

@@ -31,7 +31,9 @@ const ENV = {
 
 test("every purpose is one of a known, small set", () => {
   const known = purposes();
-  assert.deepEqual(known.sort(), ["deepseek", "feed", "imap"]);
+  // Adding a purpose means widening what the app can reach, so the list is
+  // asserted explicitly: a new entry must be a deliberate edit here.
+  assert.deepEqual(known.sort(), ["deepseek", "feed", "imap", "smtp"]);
 });
 
 test("an unknown purpose reaches nothing", () => {
