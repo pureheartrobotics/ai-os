@@ -38,6 +38,28 @@ function apiBase() {
   return window.location.origin;
 }
 
+/** Load deferred mascot frames after first paint so idle opens quickly. */
+function warmMascotFrames() {
+  const frames = document.querySelectorAll(".mascot-frames img[data-src]");
+  for (const img of frames) {
+    if (img.dataset.src && !img.src) {
+      img.src = img.dataset.src;
+      img.removeAttribute("data-src");
+    }
+  }
+}
+
+function scheduleMascotWarmup() {
+  const run = () => warmMascotFrames();
+  if ("requestIdleCallback" in window) {
+    requestIdleCallback(run, { timeout: 1200 });
+  } else {
+    setTimeout(run, 200);
+  }
+}
+
+scheduleMascotWarmup();
+
 const REQUEST_TIMEOUT_MS = 45_000;
 
 async function fetchWithTimeout(url, options = {}) {
@@ -56,6 +78,8 @@ async function fetchWithTimeout(url, options = {}) {
 }
 
 function setMood(mood, label) {
+  // Ensure the target frame is present before the CSS crossfade.
+  if (mood && mood !== "idle") warmMascotFrames();
   orb.dataset.state = mood;
   orb.className = `orb ${mood}`;
   statusEl.textContent = label;

@@ -41,6 +41,7 @@ async function reset() {
   await sql("delete from charm_approvals where user_key = $1", [KEY]);
   await sql("delete from charm_approval_grants where user_key = $1", [KEY]);
   await sql("delete from charm_audit_log where user_key = $1", [KEY]);
+  await sql("delete from charm_reminders where user_key = $1", [KEY]);
 }
 
 test("only the three scopes are accepted", () => {
@@ -145,6 +146,40 @@ test("a covering grant applies the write without an approval", async () => {
   const trail = await audit.list(KEY);
   assert.ok(trail.some((e) => e.event === "auto_allowed"), "the shortcut must be recorded");
   assert.ok(trail.some((e) => e.event === "applied"));
+});
+
+test("a tainted turn holds a standing grant and still asks", async () => {
+  await reset();
+  await grant(KEY, { connector: "reminders", action: "add", scope: "always" });
+
+  const pending = await enqueueApprovals(
+    KEY,
+    [
+      {
+        name: "reminders_add",
+        payload: { text: "喝水", when: "每天九点" },
+        summary: "提醒：喝水",
+      },
+    ],
+    { tainted: true }
+  );
+
+  assert.equal(pending.length, 1, "tainted turns must not auto-write");
+  const rows = await sql("select text from charm_reminders where user_key = $1", [KEY]);
+  assert.equal(
+    rows.some((r) => r.text === "喝水"),
+    false,
+    "the write must stay pending"
+  );
+
+  const trail = await audit.list(KEY);
+  assert.ok(trail.some((e) => e.event === "grant_held"));
+  assert.ok(trail.some((e) => e.event === "proposed"));
+  assert.equal(
+    trail.some((e) => e.event === "auto_allowed"),
+    false,
+    "a tainted grant shortcut must never look like auto_allowed"
+  );
 });
 
 test("without a grant the write still waits for a decision", async () => {

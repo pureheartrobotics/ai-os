@@ -84,13 +84,18 @@ export default async function handler(req, res) {
         // user, so it is reported back rather than silently dropped. The sentence
         // is built here so the voice gateway and the web shell say the same thing.
         const clarification = untimedReminderRequests(actions);
+        // Re-read this turn's inputs so a standing grant cannot auto-write after
+        // calendar / mail / suspicious memory already entered the prompt.
+        const ctx = await getTurnContext(userKey, String(body.query || body.q || ""));
         const ids = await enqueueApprovals(userKey, actions, {
           sessionId: body.session_id || null,
+          tainted: Boolean(ctx.tainted),
         });
         sendJson(res, 200, {
           pending_approvals: ids,
           clarification_needed: clarification,
           clarification_text: clarification.length ? clarificationLine(clarification) : "",
+          tainted: Boolean(ctx.tainted),
         });
         return;
       }
