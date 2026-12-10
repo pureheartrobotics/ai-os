@@ -15,6 +15,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
 const PORT = Number(process.env.PORT || 8787);
 
+/**
+ * The local preview is the one place the invented viewer is allowed, so opening
+ * http://127.0.0.1:8787/ works without a Cursor sign-in.
+ *
+ * Explicit here rather than implicit in the identity helper: the long-running
+ * server must NOT get this, or a public deployment would accept anonymous
+ * callers as that viewer.
+ */
+process.env.CHARM_ALLOW_SIMULATED_IDENTITY ??= "1";
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
