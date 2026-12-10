@@ -302,13 +302,36 @@ say "systemd"
 install -m 644 "$APP_DIR/charm/deploy/charm-server.service" /etc/systemd/system/
 install -m 644 "$APP_DIR/charm/deploy/charm-gateway.service" /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now charm-server >/dev/null
-systemctl enable --now charm-gateway >/dev/null
+systemctl enable charm-server >/dev/null
+systemctl enable charm-gateway >/dev/null
+systemctl restart charm-server >/dev/null
 sleep 1
+
+# The voice gateway refuses to start without a DeepSeek key — deliberately, so it
+# cannot come up looking healthy while rejecting every device. Starting it now
+# would therefore produce a failure that is really "waiting for a key", which
+# looks like a broken install. Start it only when a key is actually present.
+DEEPSEEK_READY=1
+if [[ -f "$ENV_FILE" ]]; then
+	key="$(grep -E '^DEEPSEEK_API_KEY=' "$ENV_FILE" | cut -d= -f2- || true)"
+	if [[ -z "${key// /}" ]]; then
+		DEEPSEEK_READY=0
+	fi
+fi
+
+if [[ "$DEEPSEEK_READY" == "1" ]]; then
+	systemctl restart charm-gateway >/dev/null
+	sleep 1
+else
+	systemctl stop charm-gateway >/dev/null 2>&1 || true
+	echo "voice-gateway: 等 DeepSeek Key（网关缺 Key 会拒绝启动，这是设计）"
+fi
 
 for unit in charm-server charm-gateway; do
 	if systemctl is-active --quiet "$unit"; then
 		echo "$unit: 运行中"
+	elif [[ "$unit" == "charm-gateway" && "$DEEPSEEK_READY" == "0" ]]; then
+		echo "$unit: 待填 Key 后自动启动"
 	else
 		warn "$unit 没起来，看日志：journalctl -u $unit -n 40 --no-pager"
 	fi
@@ -320,10 +343,14 @@ if curl -fsS --max-time 5 http://127.0.0.1:8787/health >/dev/null; then
 else
 	warn "charm-server /health 失败"
 fi
-if curl -fsS --max-time 5 http://127.0.0.1:8790/health >/dev/null; then
-	echo "voice-gateway /health OK"
+if [[ "$DEEPSEEK_READY" == "1" ]]; then
+	if curl -fsS --max-time 5 http://127.0.0.1:8790/health >/dev/null; then
+		echo "voice-gateway /health OK"
+	else
+		warn "voice-gateway /health 失败"
+	fi
 else
-	warn "voice-gateway /health 失败"
+	echo "voice-gateway: 跳过（未填 Key）"
 fi
 
 # ---------- 6.5 SELinux 与防火墙 ----------
@@ -433,8 +460,12 @@ fi
 
 say "完成"
 OWNER_HINT=""
+GATEWAY_HINT=""
 if [[ -f "$ENV_FILE" ]]; then
 	OWNER_HINT="  复制所有者令牌：   grep CHARM_OWNER_TOKEN $ENV_FILE"
+fi
+if [[ "$DEEPSEEK_READY" == "0" ]]; then
+	GATEWAY_HINT="  （填完 Key 后网关才启动：systemctl enable --now charm-gateway）"
 fi
 
 # Self-check: prove the service answers, not just that the unit is "active".
@@ -465,7 +496,8 @@ cat <<EOF
 
 下一步：
   1. 填 DeepSeek Key：  nano $ENV_FILE
-  2. 重启：             systemctl restart charm-server charm-gateway
+  2. 重启：             systemctl restart charm-server && systemctl enable --now charm-gateway
+$GATEWAY_HINT
 $OWNER_HINT
 
 自己验证（都在本机执行，不走公网）：
