@@ -10,7 +10,7 @@ Muse 是「一个云端个人 Agent + 多种入口」，Charm 现在只做到了
 
 | 维度 | Muse / Muse Charm | Charm（我们） |
 | --- | --- | --- |
-| 入口形态 | 口袋机（2" OLED、指纹键、前后摄、5G/Wi‑Fi/BT、约一天续航），手机/网页/Mac App 同一 Agent | 手机浏览器网页（PWA 式）；无硬件 |
+| 入口形态 | 口袋机（53.6×53.4×21.9 mm；2" OLED 触摸、指纹键、3 麦、前 5MP / 后 9MP、Snapdragon Wear Elite、5G/Wi‑Fi/BT、4GB/64GB、IP54、约 24h），iOS/Android/Web 同一 Agent | 手机浏览器网页（PWA 式）；小智协议网关可接 ESP32 类设备；无自制硬件 |
 | Agent 运行时 | 每用户独立 Linux Secure VM，Agent 与工具在 `systemd-nspawn` 沙箱里跑 | 单个无服务器函数 + 一个 Postgres。无 VM/容器/内核钩子；用**唯一出网出口 + 污点出网**两条规则代替（见 `lib/egress.mjs` / `lib/taint.mjs`） |
 | 模型 | Muse Spark 系列，长任务多步推理 | DeepSeek `deepseek-flash`，单轮对话 + 按需联网 |
 | 语音 | 实时语音模型，边说边回 | 网页端录完再识别；小智设备可**边说边播**（流式逐句 TTS）、免按键（服务端 VAD）、可插话打断（AEC3） |
