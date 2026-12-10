@@ -1,5 +1,6 @@
 import { MAX_TEXT_CHARS, runTurn, takeTurn } from "../../lib/agent.mjs";
 import { requireCaller } from "../../lib/auth.mjs";
+import { recordTurn } from "../../lib/metrics.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
 
 export default async function handler(req, res) {
@@ -13,6 +14,9 @@ export default async function handler(req, res) {
     return;
   }
   const userKey = auth.userKey;
+  // Timed from here so the number matches what the caller waited for, including
+  // body parsing; a metrics figure that excludes overhead flatters itself.
+  const startedAt = Date.now();
   try {
     const body = await readJsonBody(req);
     const text = String(body.text || "").trim();
@@ -25,12 +29,16 @@ export default async function handler(req, res) {
       return;
     }
     if (!(await takeTurn(userKey))) {
+      recordTurn("quota", Date.now() - startedAt);
       sendJson(res, 429, { detail: "额度用完了：每分钟或每天的上限到了，歇一会儿再试" });
       return;
     }
-    sendJson(res, 200, await runTurn(userKey, text));
+    const result = await runTurn(userKey, text);
+    recordTurn("ok", Date.now() - startedAt);
+    sendJson(res, 200, result);
   } catch (e) {
     const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
+    recordTurn(timeout ? "timeout" : "error", Date.now() - startedAt);
     sendJson(
       res,
       timeout ? 504 : e.status || 502,

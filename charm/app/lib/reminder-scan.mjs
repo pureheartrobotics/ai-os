@@ -19,6 +19,7 @@
  */
 import { sql } from "./db.mjs";
 import { claimDueReminders } from "./reminders.mjs";
+import { recordRemindersQueued } from "./metrics.mjs";
 
 /** How long an announcement waits for a client before it is dropped as stale. */
 export const ANNOUNCEMENT_TTL_MS = 30 * 60 * 1000;
@@ -92,6 +93,7 @@ export async function scanAndEnqueue({ now = new Date(), offsetMinutes = 480, li
     }
   }
 
+  recordRemindersQueued(queued.length);
   if (queued.length > 0) {
     // Prune what has aged out; cheap, and keeps the table from being a log.
     const cutoff = new Date(now.getTime() - ANNOUNCEMENT_TTL_MS).toISOString();

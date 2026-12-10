@@ -1,5 +1,6 @@
 import { MAX_AUDIO_BYTES, MAX_TEXT_CHARS, asrBytes, runTurn, takeTurn } from "../../lib/agent.mjs";
 import { requireCaller } from "../../lib/auth.mjs";
+import { recordTurn } from "../../lib/metrics.mjs";
 import { extractMultipartFile, readRawBody, sendJson } from "../../lib/vercel.mjs";
 
 export const config = {
@@ -19,6 +20,7 @@ export default async function handler(req, res) {
     return;
   }
   const userKey = auth.userKey;
+  const startedAt = Date.now();
   try {
     const raw = await readRawBody(req, MAX_AUDIO_BYTES + 64 * 1024);
     const file = extractMultipartFile(raw, req.headers["content-type"]);
@@ -31,6 +33,7 @@ export default async function handler(req, res) {
       return;
     }
     if (!(await takeTurn(userKey))) {
+      recordTurn("quota", Date.now() - startedAt);
       sendJson(res, 429, { detail: "太快了，歇一下再试" });
       return;
     }
@@ -43,9 +46,11 @@ export default async function handler(req, res) {
       transcript = transcript.slice(0, MAX_TEXT_CHARS);
     }
     const result = await runTurn(userKey, transcript);
+    recordTurn("ok", Date.now() - startedAt);
     sendJson(res, 200, { ...result, transcript });
   } catch (e) {
     const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
+    recordTurn(timeout ? "timeout" : "error", Date.now() - startedAt);
     sendJson(
       res,
       timeout ? 504 : e.status || 502,

@@ -153,7 +153,39 @@ psql -d charm_restore_check -c 'select count(*) from charm_profile'
 dropdb charm_restore_check
 ```
 
-## 6. 常驻服务多了什么
+## 6. 观测
+
+服务每 `CHARM_METRICS_INTERVAL_MS`（默认 60 秒）往 journald 打一行 JSON，也能按需拉取。
+
+```bash
+# 最近几行指标
+journalctl -u charm-server --since '-10 min' | grep 'metrics {' | tail -5
+
+# 随时拉一份快照（要内部口令，不是公开端点）
+curl -s -H "x-charm-internal: $CHARM_INTERNAL_TOKEN" \
+  'http://127.0.0.1:8787/api/internal/voice?action=metrics' | jq .
+```
+
+字段与用法：
+
+| 字段 | 看什么 |
+| --- | --- |
+| `turns.{ok,error,timeout,quota}` | `timeout` 涨说明模型慢；`quota` 涨说明撞到每分钟/每日上限 |
+| `turn_duration` | 分桶计数。`>30000ms` 出现就说明有回合超过了 30 秒 |
+| `model_calls.{chat,asr,tts}` | **这是花钱的地方**。`error` 涨而 `ok` 不动 = 上游在挂 |
+| `reminders_queued` | 应约等于「到期提醒数」。长期为 0 而用户说没收到提醒 = 调度器没在跑 |
+| `device_auth.rejected` | 持续增长 = 有设备在拿错令牌重试，或有人在猜 |
+
+几条刻意的限制：
+
+- **只有聚合数字，没有用户标识、没有原文。** 计数里不含 user key、设备 id、提醒文本——
+  一行日志要能直接贴给别人看而不泄露任何人的内容。
+- **进程内计数，重启归零。** 每行带 `since`，所以「重启后」和「一直没涨」不会混淆。
+- **不做时间序列。** 要历史就靠 journald 自己保留，别在这台机器上装 Prometheus。
+
+`CHARM_METRICS_INTERVAL_MS=0` 可关掉周期日志；内部端点仍然可用。
+
+## 7. 常驻服务多了什么
 
 | 能力 | 无服务器 | 本部署 |
 | --- | --- | --- |
@@ -165,7 +197,7 @@ dropdb charm_restore_check
 调度器与网关**都**能领取提醒，且都是 compare-and-swap，所以同时运行不会重复播报——
 测试 `charm/app/test/reminder-outbox.test.mjs` 专门覆盖了这个竞争。
 
-## 7. 与托管形态并存
+## 8. 与托管形态并存
 
 `charm/app/api/**` 原样保留了无服务器入口。两套可以同时跑（各自连自己的库，或共用同一个
 Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）。
@@ -173,7 +205,7 @@ Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）
 不要两套都连同一个库又都开调度器又都开网关——虽然领取是原子的不会重复播报，但会在审计里
 留下两倍的扫描痕迹，排查时容易误判。
 
-## 8. 回滚
+## 9. 回滚
 
 服务挂了就把 Caddy 指回托管域名，或直接 `systemctl stop charm-server`。
 数据在 Postgres 里，与托管形态的 `DATABASE_URL` 是同一套 schema，可以互导。

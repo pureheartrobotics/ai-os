@@ -1,5 +1,6 @@
 import { getIdentity } from "../cursor/identity.js";
 import { authenticateDevice, bearerToken } from "./devices.mjs";
+import { recordDeviceAuth } from "./metrics.mjs";
 import { isOwnerToken, ownerIdentity, ownerWorkspaceKey } from "./owner.mjs";
 import { workspaceKey } from "./workspace.mjs";
 
@@ -96,6 +97,7 @@ export async function requireCaller(requestOrReq) {
   const deviceToken = presented;
   if (deviceToken) {
     const device = await authenticateDevice(deviceToken);
+    recordDeviceAuth(Boolean(device));
     if (device) {
       return {
         ok: true,

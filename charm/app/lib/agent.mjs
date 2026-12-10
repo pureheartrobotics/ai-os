@@ -16,6 +16,7 @@ import * as audit from "./audit.mjs";
 import * as egress from "./egress.mjs";
 import { createTaint, mayUseWebTools, taintIfSuspicious } from "./taint.mjs";
 import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs";
+import { recordModelCall } from "./metrics.mjs";
 import {
   cachedSummary,
   mailConfig,
@@ -526,6 +527,17 @@ export async function chatWithOptionalRetry(
 }
 
 async function deepseekChat(messages, { tools = true, timeoutMs = CHAT_TIMEOUT_MS } = {}) {
+  try {
+    const result = await chatOnce(messages, { tools, timeoutMs });
+    recordModelCall("chat", true);
+    return result;
+  } catch (e) {
+    recordModelCall("chat", false);
+    throw e;
+  }
+}
+
+async function chatOnce(messages, { tools = true, timeoutMs = CHAT_TIMEOUT_MS } = {}) {
   const body = {
     model: MODEL,
     messages,
@@ -561,6 +573,17 @@ async function deepseekChat(messages, { tools = true, timeoutMs = CHAT_TIMEOUT_M
 }
 
 async function deepseekAsr(bytes, filename = "speech.wav") {
+  try {
+    const result = await asrOnce(bytes, filename);
+    recordModelCall("asr", true);
+    return result;
+  } catch (e) {
+    recordModelCall("asr", false);
+    throw e;
+  }
+}
+
+async function asrOnce(bytes, filename = "speech.wav") {
   const form = new FormData();
   form.append("file", new Blob([bytes]), filename);
   // No Content-Type here: fetch sets the multipart boundary itself.
@@ -575,6 +598,17 @@ async function deepseekAsr(bytes, filename = "speech.wav") {
 }
 
 async function deepseekTts(text) {
+  try {
+    const result = await ttsOnce(text);
+    recordModelCall("tts", true);
+    return result;
+  } catch (e) {
+    recordModelCall("tts", false);
+    throw e;
+  }
+}
+
+async function ttsOnce(text) {
   const res = await egress.call("deepseek", `${BASE}/v1/tools/tts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
