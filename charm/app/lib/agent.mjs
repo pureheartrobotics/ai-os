@@ -3,6 +3,7 @@ import { sql } from "./db.mjs";
 import { workspaceKey as workspaceKeyOf } from "./workspace.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
+import { localDateString } from "./calendar.mjs";
 import {
   addReminder,
   listUntimedReminders,
@@ -51,6 +52,7 @@ const DAILY_MAX_WRITES = positiveInt(process.env.CHARM_MAX_DAILY_WRITES, 400);
 // Calendar day boundaries follow the user's zone, not UTC: a quota that resets
 // at 08:00 local would be inexplicable at the end of a workday.
 const TZ_OFFSET_MINUTES = Number(process.env.CHARM_TZ_OFFSET_MINUTES || 480);
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const DAY_SHIFT = `${Number.isFinite(TZ_OFFSET_MINUTES) ? TZ_OFFSET_MINUTES : 480} minutes`;
 const MAX_PENDING_APPROVALS = 30;
 const APPROVAL_TTL_HOURS = 7 * 24;
@@ -278,9 +280,17 @@ export function renderReminderBlock(upcoming = [], untimed = []) {
   return lines.join("\n");
 }
 
-export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock = "", reminderBlock = "") {
+export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock = "", reminderBlock = "", now = new Date()) {
   // Order matters for prefix caching: everything static first, and the block
   // that changes per turn last, so a cache hit covers as much as possible.
+  //
+  // The date goes in even though it breaks the cache once a day: without it the
+  // model has no idea what "明天" means and invents a date (observed: it answered
+  // "明天（2026-01-15）" on 2026-12-11). A wrong date in a reminder is worse than a
+  // cache miss.
+  const today = localDateString(now.toISOString(), TZ_OFFSET_MINUTES);
+  const weekday = WEEKDAYS[new Date(now.getTime() + TZ_OFFSET_MINUTES * 60_000).getUTCDay()];
+  const dateSection = `\n今天日期：${today}（${weekday}）\n`;
   const memorySection = memoryBlock ? `\n## 长期记忆\n${memoryBlock}\n` : "";
   const calendarSection = calendarBlock ? `\n## 最近日程\n${calendarBlock}\n` : "";
   const mailSection = mailBlock ? `\n## 收件箱（只读，仅有发件人与主题）\n${mailBlock}\n` : "";
@@ -332,6 +342,7 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
 
 ## 用户档案
 ${profile.replace(/\s*$/, "")}
+${dateSection}
 ${memorySection}${calendarSection}${reminderSection}${mailSection}`;
 }
 
@@ -349,7 +360,16 @@ const CONNECTOR_FOR = {
 };
 
 export function stripActions(text) {
-  return text.replace(ACTION_RE, "").trim();
+  // Fence markers are an internal format: they are how third-party text is
+  // delimited in the prompt, so a model that echoes one is exposing plumbing the
+  // user should never see ("<<<外部数据:日历 开始>>>" read aloud is nonsense).
+  // Strip them and anything that looks like them, plus action directives.
+  return text
+    .replace(ACTION_RE, "")
+    .replace(/<<<外部[·:]?数据[^\n>]*>>>?/g, "")
+    .replace(/^\s*[-—]{2,}\s*$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export function parseActions(text) {
