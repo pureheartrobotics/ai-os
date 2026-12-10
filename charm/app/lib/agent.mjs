@@ -292,9 +292,12 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
   const weekday = WEEKDAYS[new Date(now.getTime() + TZ_OFFSET_MINUTES * 60_000).getUTCDay()];
   const dateSection = `\n今天日期：${today}（${weekday}）\n`;
   const memorySection = memoryBlock ? `\n## 长期记忆\n${memoryBlock}\n` : "";
-  const calendarSection = calendarBlock ? `\n## 最近日程\n${calendarBlock}\n` : "";
+  // Always present, even when empty: an omitted section reads as "no information",
+  // which invites invention. With this missing the model produced three plausible
+  // but fictional events for an empty calendar.
+  const calendarSection = `\n## 最近日程\n${calendarBlock || "（无）"}\n`;
   const mailSection = mailBlock ? `\n## 收件箱（只读，仅有发件人与主题）\n${mailBlock}\n` : "";
-  const reminderSection = reminderBlock ? `\n## 未完成提醒\n${reminderBlock}\n` : "";
+  const reminderSection = `\n## 未完成提醒\n${reminderBlock || "（无）"}\n`;
   return `你是「D老师」，用户的随身个人助手。模型后端是 DeepSeek。
 用简洁、口语化的中文回复，适合语音播报（短句，少用 markdown）。
 
@@ -360,13 +363,14 @@ const CONNECTOR_FOR = {
 };
 
 export function stripActions(text) {
-  // Fence markers are an internal format: they are how third-party text is
-  // delimited in the prompt, so a model that echoes one is exposing plumbing the
-  // user should never see ("<<<外部数据:日历 开始>>>" read aloud is nonsense).
-  // Strip them and anything that looks like them, plus action directives.
+  // Fence markers are an internal format: they delimit third-party text in the
+  // prompt, so a model that echoes one is exposing plumbing the user should never
+  // see — and it would then be read aloud. Remove whole fenced blocks, including
+  // their bodies, then any orphan marker left behind.
   return text
     .replace(ACTION_RE, "")
-    .replace(/<<<外部[·:]?数据[^\n>]*>>>?/g, "")
+    .replace(/<<<外部[·:]?数据[^\n]*\n[\s\S]*?外部[·:]?数据[^\n]*>>>?/g, "")
+    .replace(/<<<外部[·:]?数据[^\n]*>>>?/g, "")
     .replace(/^\s*[-—]{2,}\s*$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
