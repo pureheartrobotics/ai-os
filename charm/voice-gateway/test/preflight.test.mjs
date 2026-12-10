@@ -34,10 +34,10 @@ test("a short internal token is rejected", () => {
   assert.match(result.problems.join(" "), /CHARM_INTERNAL_TOKEN/);
 });
 
-test("a missing device token only warns", () => {
+test("with a paired-token path configured, no shared device token is needed", () => {
   const result = checkEnv({ ...GOOD, CHARM_DEVICE_TOKEN: "" });
   assert.equal(result.ok, true);
-  assert.match(result.warnings.join(" "), /CHARM_DEVICE_TOKEN/);
+  assert.deepEqual(result.warnings, [], "pairing replaces the shared secret");
 });
 
 test("no bench key is a warning, because paired devices carry their own tokens", () => {
