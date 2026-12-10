@@ -537,6 +537,26 @@ export async function enqueueApprovals(
     }
 
     if (room <= 0) break;
+
+    // The same request must not stack. Asked three times in a row (a retry, or a
+    // user repeating themselves), the old code produced three identical pending
+    // rows, so the user had to approve the same thing three times and would have
+    // written three identical reminders. Comparing the payload as text is exact
+    // here: it is the model's own JSON for this action.
+    const payloadText = JSON.stringify(a.payload ?? {});
+    const existing = await sql(
+      `select id from charm_approvals
+       where user_key = $1 and connector = $2 and action = $3
+         and status = 'pending' and payload::text = $4::jsonb::text
+       limit 1`,
+      [userKey, connector, action, payloadText]
+    );
+    if (existing.length > 0) {
+      // Already waiting for a decision; say nothing new and keep the count.
+      ids.push(existing[0].id);
+      continue;
+    }
+
     const id = `appr_${randomBytes(6).toString("hex")}`;
     await sql(
       `insert into charm_approvals (id, user_key, connector, action, payload, summary, status, session_id)
