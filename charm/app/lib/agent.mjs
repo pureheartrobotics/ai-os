@@ -49,7 +49,7 @@ const DEFAULT_PROFILE = `# Profile
 
 - Preferred language: zh-CN
 - Timezone: Asia/Shanghai
-- Agent name: Charm
+- Agent name: D老师
 `;
 
 const DEFAULT_MEMORY = `# Memory
@@ -197,7 +197,7 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
   const calendarSection = calendarBlock ? `\n## 最近日程\n${calendarBlock}\n` : "";
   const mailSection = mailBlock ? `\n## 收件箱（只读，仅有发件人与主题）\n${mailBlock}\n` : "";
   const reminderSection = reminderBlock ? `\n## 未完成提醒\n${reminderBlock}\n` : "";
-  return `你是 Charm，用户的随身个人助手。模型后端是 DeepSeek。
+  return `你是「D老师」，用户的随身个人助手。模型后端是 DeepSeek。
 用简洁、口语化的中文回复，适合语音播报（短句，少用 markdown）。
 
 ## 工具规则

@@ -22,7 +22,7 @@ export function contextPrompt(profile, memory, calendar = "", mail = "", reminde
   const mailSection = mail ? `\n## ${SECTIONS.mail}\n${mail}\n` : "";
   const reminderSection = reminders ? `\n## ${SECTIONS.reminders}\n${reminders}\n` : "";
 
-  return `你是 Charm，用户的随身个人助手。现在是语音对话，请用很短的口语短句回答，一般不超过三句。
+  return `你是「D老师」，用户的随身个人助手。现在是语音对话，请用很短的口语短句回答，一般不超过三句。
 不要使用 markdown、列表或表情符号。
 
 ## 工具规则

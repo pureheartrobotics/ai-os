@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#4d6bfe" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <title>Charm · 大肥鱼</title>
+    <title>D老师</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -25,9 +25,9 @@
 
     <main class="shell">
       <header class="brand-stage">
-        <p class="eyebrow">DeepSeek · 大肥鱼</p>
-        <h1 class="brand">Charm</h1>
-        <p class="lede">按住说话，把事交给这条小鱼。</p>
+        <p class="eyebrow">DeepSeek · D老师</p>
+        <h1 class="brand">D老师</h1>
+        <p class="lede">按住说话，把事交给 D老师。</p>
       </header>
 
       <section class="stage" aria-live="polite">
@@ -35,126 +35,279 @@
           <span class="ripple"></span>
           <span class="ripple r2"></span>
 
+          <!-- D老师：蓝发、鳍耳、女仆装的二次元形象。
+               全部是 SVG 图层 + CSS 动画，没有外部图片请求。 -->
           <svg
-            class="whale"
-            viewBox="0 0 210 200"
+            class="mascot"
+            viewBox="0 0 240 240"
             role="img"
-            aria-label="大肥鱼"
+            aria-label="D老师"
           >
             <defs>
-              <linearGradient id="bodyGrad" x1="0" y1="0" x2="0.4" y2="1">
-                <stop offset="0%" stop-color="#7d97ff" />
-                <stop offset="55%" stop-color="#4d6bfe" />
-                <stop offset="100%" stop-color="#3a51d6" />
+              <linearGradient id="hairGrad" x1="0.2" y1="0" x2="0.6" y2="1">
+                <stop offset="0%" stop-color="#2b5ccc" />
+                <stop offset="58%" stop-color="#2151b1" />
+                <stop offset="100%" stop-color="#48cbe1" />
               </linearGradient>
-              <linearGradient id="tailGrad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#6b87ff" />
-                <stop offset="100%" stop-color="#3a51d6" />
+              <linearGradient id="hairGradBack" x1="0.3" y1="0" x2="0.7" y2="1">
+                <stop offset="0%" stop-color="#1b3f8f" />
+                <stop offset="70%" stop-color="#2151b1" />
+                <stop offset="100%" stop-color="#3fb6d6" />
               </linearGradient>
-              <linearGradient id="bellyGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#ffffff" />
-                <stop offset="100%" stop-color="#d9e3ff" />
+              <linearGradient id="irisGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#123a80" />
+                <stop offset="55%" stop-color="#2151b1" />
+                <stop offset="100%" stop-color="#5fd6ee" />
               </linearGradient>
-              <clipPath id="bodyClip">
-                <path
-                  d="M170 106 C170 143 137 168 96 168 C52 168 22 141 22 103 C22 68 53 44 96 44 C140 44 170 72 170 106 Z"
-                />
-              </clipPath>
+              <linearGradient id="dressGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#23335c" />
+                <stop offset="100%" stop-color="#151a30" />
+              </linearGradient>
+              <radialGradient id="skinGrad" cx="0.45" cy="0.35" r="0.75">
+                <stop offset="0%" stop-color="#fff3ec" />
+                <stop offset="100%" stop-color="#ffdfd0" />
+              </radialGradient>
+              <linearGradient id="finGrad" x1="0" y1="0" x2="1" y2="0.6">
+                <stop offset="0%" stop-color="#2151b1" />
+                <stop offset="100%" stop-color="#48cbe1" />
+              </linearGradient>
             </defs>
 
-            <!-- 尾巴 -->
-            <path
-              class="whale-tail"
-              d="M158 100 C176 90 190 76 198 58 C203 84 203 124 198 150 C190 132 176 114 158 106 Z"
-              fill="url(#tailGrad)"
-            />
+            <g class="m-bob">
+              <!-- 后发 -->
+              <g class="m-hair-back">
+                <path
+                  d="M120 24 C174 24 202 64 202 114 C202 140 200 162 197 184 L176 184
+                     C181 146 179 112 170 92 C160 70 144 58 120 58
+                     C96 58 80 70 70 92 C61 112 59 146 64 184 L43 184
+                     C40 162 38 140 38 114 C38 64 66 24 120 24 Z"
+                  fill="url(#hairGradBack)"
+                />
+              </g>
 
-            <!-- 胸鳍 -->
-            <path
-              class="whale-fin"
-              d="M74 158 C64 176 72 192 92 194 C86 178 84 166 88 156 Z"
-              fill="#3a51d6"
-            />
+              <!-- 鳍耳：外侧深蓝，内侧浅色 -->
+              <g class="m-fins">
+                <g class="m-fin-left">
+                  <path
+                    d="M74 92 C52 86 30 92 16 106 C33 112 45 122 52 134 C61 122 69 108 74 96 Z"
+                    fill="url(#finGrad)"
+                  />
+                  <path
+                    d="M70 97 C52 93 36 97 25 106 C39 110 47 117 52 126 C60 116 66 106 70 99 Z"
+                    fill="#eef6ff"
+                    opacity="0.75"
+                  />
+                  <!-- 耳根蓝色小蝴蝶结 -->
+                  <circle cx="70" cy="102" r="3.6" fill="#48cbe1" />
+                </g>
+                <g class="m-fin-right">
+                  <path
+                    d="M166 92 C188 86 210 92 224 106 C207 112 195 122 188 134 C179 122 171 108 166 96 Z"
+                    fill="url(#finGrad)"
+                  />
+                  <path
+                    d="M170 97 C188 93 204 97 215 106 C201 110 193 117 188 126 C180 116 174 106 170 99 Z"
+                    fill="#eef6ff"
+                    opacity="0.75"
+                  />
+                  <circle cx="170" cy="102" r="3.6" fill="#48cbe1" />
+                </g>
+              </g>
 
-            <!-- 身体 -->
-            <path
-              class="whale-body"
-              d="M170 106 C170 143 137 168 96 168 C52 168 22 141 22 103 C22 68 53 44 96 44 C140 44 170 72 170 106 Z"
-              fill="url(#bodyGrad)"
-            />
+              <!-- 脖子与衣领 -->
+              <g class="m-body">
+                <path d="M108 142 h24 v18 h-24 Z" fill="#f3cbba" />
+                <path
+                  d="M58 200 C62 176 84 162 120 162 C156 162 178 176 182 200 L182 214 L58 214 Z"
+                  fill="url(#dressGrad)"
+                />
+                <!-- 白色围裙领 -->
+                <path
+                  d="M96 158 L120 180 L144 158 C136 150 104 150 96 158 Z"
+                  fill="#ffffff"
+                />
+                <path
+                  d="M96 158 C104 150 136 150 144 158"
+                  stroke="#dfe8f5"
+                  stroke-width="2"
+                  fill="none"
+                />
+                <!-- 蝴蝶结：两个环 + 中间的结 + 下垂的两根带子 -->
+                <g class="m-bow">
+                  <!-- 带子 -->
+                  <path d="M116 178 L106 198 L112 197 L118 182 Z" fill="#1b2a52" />
+                  <path d="M124 178 L134 198 L128 197 L122 182 Z" fill="#1b2a52" />
+                  <!-- 左右环 -->
+                  <path
+                    d="M118 172 C104 160 88 160 84 168 C82 176 92 184 102 182 C108 181 114 178 118 176 Z"
+                    fill="#1b2a52"
+                  />
+                  <path
+                    d="M122 172 C136 160 152 160 156 168 C158 176 148 184 138 182 C132 181 126 178 122 176 Z"
+                    fill="#1b2a52"
+                  />
+                  <!-- 环上的高光，别太亮 -->
+                  <path d="M96 168 C100 164 108 164 112 168" stroke="#2f4478" stroke-width="2" fill="none" />
+                  <path d="M128 168 C132 164 140 164 144 168" stroke="#2f4478" stroke-width="2" fill="none" />
+                  <!-- 中间的结 -->
+                  <ellipse cx="120" cy="174" rx="7" ry="6.4" fill="#48cbe1" />
+                  <ellipse cx="117.6" cy="171.6" rx="2.2" ry="1.7" fill="#ffffff" opacity="0.85" />
+                </g>
+                <!-- 袖口与裙边的小褶，替代原来两个突兀的星星 -->
+                <path
+                  d="M70 196 C78 192 88 192 96 196"
+                  stroke="#2f4478"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  fill="none"
+                />
+                <path
+                  d="M144 196 C152 192 162 192 170 196"
+                  stroke="#2f4478"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  fill="none"
+                />
+              </g>
 
-            <!-- 肚子 -->
-            <g clip-path="url(#bodyClip)">
-              <ellipse cx="94" cy="142" rx="56" ry="44" fill="url(#bellyGrad)" />
-            </g>
+              <!-- 头 -->
+              <g class="m-head">
+                <path
+                  d="M70 94 C70 134 92 156 120 156 C148 156 170 134 170 94
+                     C170 62 148 44 120 44 C92 44 70 62 70 94 Z"
+                  fill="url(#skinGrad)"
+                />
 
-            <!-- 头顶喷水 -->
-            <g class="whale-spout">
-              <path
-                d="M70 46 C63 32 68 20 79 12"
-                stroke="#8fd0ff"
-                stroke-width="5"
-                stroke-linecap="round"
-                fill="none"
-              />
-              <circle cx="81" cy="10" r="5" fill="#8fd0ff" />
-              <circle cx="65" cy="16" r="3.4" fill="#8fd0ff" opacity="0.85" />
-              <circle cx="92" cy="20" r="2.6" fill="#8fd0ff" opacity="0.7" />
-            </g>
+                <!-- 腮红 -->
+                <ellipse cx="86" cy="124" rx="10" ry="6" fill="#ff9fb2" opacity="0.5" />
+                <ellipse cx="154" cy="124" rx="10" ry="6" fill="#ff9fb2" opacity="0.5" />
 
-            <!-- 眼睛 -->
-            <g class="whale-eyes">
-              <ellipse class="whale-eye" cx="62" cy="98" rx="9" ry="10" fill="#1b2547" />
-              <circle cx="59" cy="94" r="3.4" fill="#ffffff" />
-              <circle cx="65" cy="102" r="1.7" fill="#ffffff" opacity="0.8" />
+                <!-- 眼睛 -->
+                <g class="m-eyes">
+                  <g class="m-eye m-eye-left">
+                    <ellipse cx="99" cy="105" rx="15" ry="18" fill="#ffffff" />
+                    <ellipse cx="99" cy="106" rx="11.5" ry="14.5" fill="url(#irisGrad)" />
+                    <ellipse cx="99" cy="108" rx="5.2" ry="7" fill="#1b1f3b" />
+                    <circle cx="94.5" cy="99" r="4.4" fill="#ffffff" />
+                    <circle cx="103" cy="112" r="2.4" fill="#ffffff" opacity="0.8" />
+                    <!-- 上眼睑 -->
+                    <path
+                      d="M84 96 C90 88 108 88 114 97"
+                      stroke="#1b1f3b"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      fill="none"
+                    />
+                  </g>
+                  <g class="m-eye m-eye-right">
+                    <ellipse cx="141" cy="105" rx="15" ry="18" fill="#ffffff" />
+                    <ellipse cx="141" cy="106" rx="11.5" ry="14.5" fill="url(#irisGrad)" />
+                    <ellipse cx="141" cy="108" rx="5.2" ry="7" fill="#1b1f3b" />
+                    <circle cx="136.5" cy="99" r="4.4" fill="#ffffff" />
+                    <circle cx="145" cy="112" r="2.4" fill="#ffffff" opacity="0.8" />
+                    <path
+                      d="M126 97 C132 88 150 88 156 96"
+                      stroke="#1b1f3b"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      fill="none"
+                    />
+                  </g>
+                </g>
 
-              <ellipse class="whale-eye" cx="95" cy="92" rx="9" ry="10" fill="#1b2547" />
-              <circle cx="92" cy="88" r="3.4" fill="#ffffff" />
-              <circle cx="98" cy="96" r="1.7" fill="#ffffff" opacity="0.8" />
-            </g>
+                <!-- 眉毛 -->
+                <g class="m-brows" stroke="#2151b1" stroke-width="2.6" stroke-linecap="round" fill="none">
+                  <path d="M87 84 C92 80 103 80 109 83" />
+                  <path d="M131 83 C137 80 148 80 153 84" />
+                </g>
 
-            <!-- 腮红 -->
-            <ellipse cx="42" cy="110" rx="8.5" ry="5.4" fill="#ff9fb2" opacity="0.55" />
-            <ellipse cx="116" cy="104" rx="8.5" ry="5.4" fill="#ff9fb2" opacity="0.5" />
+                <!-- 嘴：常态微笑 / 说话开合 / 出错变苦笑 -->
+                <g class="m-mouth">
+                  <path
+                    class="m-mouth-smile"
+                    d="M108 129 Q120 141 132 129 Q120 135 108 129 Z"
+                    fill="#b4525f"
+                  />
+                  <ellipse class="m-mouth-open" cx="120" cy="134" rx="7" ry="9" fill="#8f3f4c" />
+                  <ellipse class="m-mouth-open-tongue" cx="120" cy="139" rx="4.6" ry="3" fill="#e8788a" />
+                  <path
+                    class="m-mouth-frown"
+                    d="M108 137 Q120 127 132 137"
+                    stroke="#b4525f"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    fill="none"
+                  />
+                </g>
 
-            <!-- 嘴（说话时开合） -->
-            <path
-              class="whale-mouth"
-              d="M70 116 q10 9 21 0"
-              stroke="#1b2547"
-              stroke-width="3.2"
-              stroke-linecap="round"
-              fill="none"
-            />
+                <!-- 刘海 -->
+                <path
+                  d="M70 92 C74 58 96 42 120 42 C144 42 166 58 170 92
+                     C164 80 155 74 148 77 C142 66 129 65 122 73
+                     C116 63 102 64 96 74 C88 69 76 76 70 92 Z"
+                  fill="url(#hairGrad)"
+                />
+                <!-- 刘海高光 -->
+                <path
+                  d="M92 66 C100 58 112 55 122 58"
+                  stroke="#8fd6f2"
+                  stroke-width="3.4"
+                  stroke-linecap="round"
+                  opacity="0.55"
+                  fill="none"
+                />
 
-            <!-- 「在听」时的小圆嘴：一个明确的信号，而不是只把眼睛放大 -->
-            <ellipse
-              class="whale-mouth-o"
-              cx="80"
-              cy="119"
-              rx="6"
-              ry="7"
-              fill="#1b2547"
-            />
+                <!-- 呆毛 -->
+                <path
+                  class="m-ahoge"
+                  d="M120 44 C124 26 133 16 145 11 C137 24 137 36 139 44"
+                  stroke="#2b5ccc"
+                  stroke-width="7"
+                  stroke-linecap="round"
+                  fill="none"
+                />
 
-            <!-- 「在听」时的声波：鲸鱼朝向左边，所以画在左侧才有意义 -->
-            <g class="whale-waves" stroke="#4d6bfe" stroke-width="3.4" fill="none" stroke-linecap="round">
-              <path d="M16 78 q-11 16 0 32" />
-              <path d="M6 68 q-17 26 0 52" opacity="0.7" />
-            </g>
+                <!-- 女仆发带 -->
+                <g class="m-headband">
+                  <path
+                    d="M74 70 C86 48 102 38 120 36 C138 38 154 48 166 70
+                       C150 56 138 50 120 50 C102 50 90 56 74 70 Z"
+                    fill="#ffffff"
+                  />
+                  <path
+                    d="M74 70 C86 48 102 38 120 36 C138 38 154 48 166 70"
+                    stroke="#dfe8f5"
+                    stroke-width="2"
+                    fill="none"
+                  />
+                </g>
+              </g>
 
-            <!-- 思考时的小点点 -->
-            <g class="whale-dots">
-              <circle cx="150" cy="52" r="4.2" fill="#4d6bfe" />
-              <circle cx="164" cy="42" r="5.2" fill="#4d6bfe" />
-              <circle cx="180" cy="30" r="6.2" fill="#4d6bfe" />
+              <!-- 状态装饰 -->
+              <g class="m-waves" stroke="#48cbe1" stroke-width="3.4" fill="none" stroke-linecap="round">
+                <path d="M22 84 q-11 18 0 36" />
+                <path d="M10 72 q-18 30 0 60" opacity="0.65" />
+              </g>
+              <g class="m-dots">
+                <circle cx="196" cy="56" r="4.4" fill="#48cbe1" />
+                <circle cx="208" cy="44" r="5.4" fill="#2151b1" />
+                <circle cx="222" cy="30" r="6.4" fill="#2151b1" />
+              </g>
+
+              <!-- 说话时右侧的声波爆发：与「在听」的左侧声波分居两侧，
+                   这样静态截图也能一眼分清。 -->
+              <g class="m-burst" stroke="#2b5ccc" stroke-width="3.4" fill="none" stroke-linecap="round">
+                <path d="M212 96 q10 20 0 40" />
+                <path d="M222 84 q16 32 0 64" opacity="0.65" />
+                <path d="M232 72 q22 44 0 88" opacity="0.4" />
+              </g>
             </g>
           </svg>
         </div>
 
         <p id="status" class="status">待命</p>
         <p id="transcript" class="transcript" hidden></p>
-        <p id="reply" class="reply">按住下面的按钮，跟我说句话吧。</p>
+        <p id="reply" class="reply">按住下面的按钮，跟 D老师说句话吧。</p>
       </section>
 
       <section class="controls">
@@ -168,7 +321,7 @@
           <span class="hold-label">按住说话</span>
         </button>
         <form id="textForm" class="text-form">
-          <label class="sr-only" for="textInput">打字给 Charm</label>
+          <label class="sr-only" for="textInput">打字给 D老师</label>
           <input
             id="textInput"
             type="text"
@@ -217,7 +370,7 @@
         <p id="feedLine" class="health">日历订阅：未设置</p>
         <p id="mailLine" class="health">邮箱：检查中…</p>
         <p class="health">
-          你说的话会发送给 DeepSeek 处理；Charm 不经过其它第三方。
+          你说的话会发送给 DeepSeek 处理；D老师 不经过其它第三方。
         </p>
       </details>
     </main>

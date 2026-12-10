@@ -152,24 +152,41 @@ body {
   place-items: center;
 }
 
-.whale {
+.mascot {
   position: relative;
   width: 100%;
   height: 100%;
   z-index: 2;
   overflow: visible;
-  animation: float 4.6s ease-in-out infinite;
-  filter: drop-shadow(0 14px 22px rgba(58, 81, 214, 0.24));
+  animation: breathe 5.4s ease-in-out infinite;
+  filter: drop-shadow(0 16px 24px rgba(33, 81, 177, 0.26));
+}
+
+/* 整体轻微起伏（呼吸感） */
+.m-bob {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: bob 5.4s ease-in-out infinite;
+}
+
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.012); }
 }
 
 /* 水面涟漪 */
 .ripple {
   position: absolute;
-  bottom: 6%;
-  width: 78%;
-  height: 16%;
+  bottom: 4%;
+  width: 74%;
+  height: 15%;
   border-radius: 50%;
-  border: 2px solid rgba(77, 107, 254, 0.28);
+  border: 2px solid rgba(72, 203, 225, 0.42);
   animation: ripple 3.6s ease-out infinite;
 }
 
@@ -182,87 +199,86 @@ body {
   100% { transform: scale(1.35); opacity: 0; }
 }
 
-@keyframes float {
-  0%, 100% { transform: translateY(0) rotate(-1.4deg); }
-  50% { transform: translateY(-10px) rotate(1.4deg); }
-}
-
-/* 眼睛：偶尔眨眼 */
-.whale-eye {
+/* 眨眼：两个眼睛一起，偶尔连眨两下 */
+.m-eye {
   transform-box: fill-box;
   transform-origin: center;
-  animation: blink 5.6s ease-in-out infinite;
+  animation: blink 6.2s ease-in-out infinite;
 }
 
 @keyframes blink {
-  0%, 92%, 100% { transform: scaleY(1); }
-  95% { transform: scaleY(0.08); }
-  98% { transform: scaleY(1); }
+  0%, 90%, 96%, 100% { transform: scaleY(1); }
+  92% { transform: scaleY(0.06); }
+  94% { transform: scaleY(0.06); }
 }
 
-/* 尾巴：常态轻摆 */
-.whale-tail {
+/* 头发：两侧轻微飘动（后发与刘海节奏错开） */
+.m-hair-back {
   transform-box: fill-box;
-  transform-origin: left center;
-  animation: wag 2.8s ease-in-out infinite;
+  transform-origin: top center;
+  animation: hairSway 6.4s ease-in-out infinite;
 }
 
-@keyframes wag {
-  0%, 100% { transform: rotate(-5deg); }
-  50% { transform: rotate(7deg); }
+.m-fins {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: finFlutter 4.2s ease-in-out infinite;
 }
 
-/* 默认隐藏：喷水 / 思考点 / 圆嘴 / 声波 */
-.whale-spout {
-  opacity: 0;
+@keyframes hairSway {
+  0%, 100% { transform: rotate(-1.1deg); }
+  50% { transform: rotate(1.1deg); }
+}
+
+@keyframes finFlutter {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  50% { transform: rotate(0.8deg) translateY(-1.5px); }
+}
+
+/* 呆毛：轻微抖动 */
+.m-ahoge {
   transform-box: fill-box;
   transform-origin: bottom center;
+  animation: ahoge 3.1s ease-in-out infinite;
 }
 
-.whale-dots {
+@keyframes ahoge {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(6deg); }
+}
+
+/* 默认隐藏的状态装饰与备用表情 */
+.m-waves,
+.m-dots,
+.m-burst,
+.m-mouth-open,
+.m-mouth-open-tongue,
+.m-mouth-frown {
   opacity: 0;
+}
+
+.m-waves,
+.m-burst,
+.m-dots,
+.m-mouth {
   transform-box: fill-box;
   transform-origin: center;
 }
 
-.whale-mouth-o,
-.whale-waves {
-  opacity: 0;
-}
-
-/* SVG transforms need an explicit box, or translateX is measured from the document. */
-.whale-waves {
+.m-mouth-open {
   transform-box: fill-box;
   transform-origin: center;
 }
 
-/* ---------- 状态：在听（尾巴快摆 + 眼睛睁大 + 涟漪加快） ---------- */
+/* ---------- 状态：在听（睁大眼 + 声波 + 鳍耳前倾） ---------- */
 
-.orb.listening .whale {
-  animation-duration: 2.1s;
-}
-
-.orb.listening .whale-tail {
-  animation-duration: 0.7s;
-}
-
-.orb.listening .whale-eyes {
+.orb.listening .m-eyes {
   transform-box: fill-box;
   transform-origin: center;
-  transform: scale(1.08);
+  transform: scale(1.06);
 }
 
-/* A round "o" mouth reads as listening at a glance; scaled eyes alone were too
-   subtle to tell apart from idle in a still frame. */
-.orb.listening .whale-mouth {
-  opacity: 0;
-}
-
-.orb.listening .whale-mouth-o {
-  opacity: 1;
-}
-
-.orb.listening .whale-waves {
+.orb.listening .m-waves {
   opacity: 1;
   animation: waves 1.4s ease-in-out infinite;
 }
@@ -272,96 +288,156 @@ body {
   50% { opacity: 1; transform: translateX(-3px); }
 }
 
+.orb.listening .m-fins {
+  animation-duration: 1.5s;
+  /* 鳍耳竖起：在听的时候整个人是"支棱"起来的 */
+  transform: rotate(-4deg) scale(1.04);
+}
+
+.orb.listening .m-mouth-smile {
+  opacity: 0;
+}
+
+/* Listening keeps a small, still mouth: it is paying attention, not talking.
+   Speaking is the one that animates, so the two are never ambiguous. */
+.orb.listening .m-mouth-open,
+.orb.listening .m-mouth-open-tongue {
+  opacity: 1;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.7);
+}
+
+.orb.listening .m-brows {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateY(-2px);
+}
+
 .orb.listening .ripple {
   animation-duration: 1.5s;
-  border-color: rgba(77, 107, 254, 0.5);
+  border-color: rgba(72, 203, 225, 0.75);
 }
 
-/* ---------- 状态：在想（气泡点 + 轻微上浮） ---------- */
+/* ---------- 状态：在想（头顶三个泡泡 + 眼睛往上看） ---------- */
 
-.orb.thinking .whale {
-  animation-duration: 2.6s;
-}
-
-.orb.thinking .whale-dots {
+.orb.thinking .m-dots {
   opacity: 1;
 }
 
-.orb.thinking .whale-dots circle {
+.orb.thinking .m-dots circle {
   transform-box: fill-box;
   transform-origin: center;
   animation: think 1.25s ease-in-out infinite;
 }
 
-.orb.thinking .whale-dots circle:nth-child(2) { animation-delay: 0.16s; }
-.orb.thinking .whale-dots circle:nth-child(3) { animation-delay: 0.32s; }
+.orb.thinking .m-dots circle:nth-child(2) { animation-delay: 0.16s; }
+.orb.thinking .m-dots circle:nth-child(3) { animation-delay: 0.32s; }
 
 @keyframes think {
   0%, 100% { transform: translateY(0) scale(0.85); opacity: 0.35; }
   50% { transform: translateY(-6px) scale(1); opacity: 1; }
 }
 
-.orb.thinking .whale-tail {
-  animation-duration: 1.6s;
-}
-
-/* ---------- 状态：在说（嘴开合 + 喷水） ---------- */
-
-.orb.speaking .whale-spout {
-  opacity: 1;
-  animation: spout 1.5s ease-out infinite;
-}
-
-@keyframes spout {
-  0% { transform: scaleY(0.35); opacity: 0; }
-  35% { opacity: 1; }
-  100% { transform: scaleY(1.15); opacity: 0; }
-}
-
-.orb.speaking .whale-mouth {
+/* 视线偏上：思考时的经典表现 */
+.orb.thinking .m-eye > ellipse:nth-child(3),
+.orb.thinking .m-eye > circle:nth-child(4),
+.orb.thinking .m-eye > circle:nth-child(5) {
   transform-box: fill-box;
   transform-origin: center;
-  animation: talk 340ms ease-in-out infinite;
+  transform: translateY(-2px);
+}
+
+.orb.thinking .m-brows {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateY(-1.5px);
+}
+
+/* ---------- 状态：在说（嘴开合 + 头轻微晃动） ---------- */
+
+.orb.speaking .m-mouth-smile {
+  opacity: 0;
+}
+
+.orb.speaking .m-mouth-open {
+  opacity: 1;
+  animation: talk 320ms ease-in-out infinite;
+}
+.orb.speaking .m-mouth-open-tongue {
+  opacity: 1;
+  animation: talkTongue 320ms ease-in-out infinite;
 }
 
 @keyframes talk {
-  0%, 100% { transform: scaleY(1); }
-  50% { transform: scaleY(2.1); }
+  0%, 100% { transform: scaleY(1) scaleX(1); }
+  50% { transform: scaleY(1.35) scaleX(1.06); }
 }
 
-.orb.speaking .whale-tail {
-  animation-duration: 1.1s;
+@keyframes talkTongue {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(1.5px); }
 }
 
-/* ---------- 状态：出错（歪一下 + 常驻的皱眉表情） ---------- */
+.orb.speaking .m-burst {
+  opacity: 1;
+  animation: burst 700ms ease-out infinite;
+}
 
-.orb.error .whale {
-  animation: wobble 480ms ease-in-out 3;
+@keyframes burst {
+  0% { opacity: 0.15; transform: scale(0.9); }
+  40% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0.15; transform: scale(1.08); }
+}
+
+.orb.speaking .m-head {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: nod 1.6s ease-in-out infinite;
+}
+
+@keyframes nod {
+  0%, 100% { transform: rotate(-0.8deg); }
+  50% { transform: rotate(0.8deg); }
+}
+
+/* ---------- 状态：出错（常驻皱眉，不只是抖一下） ---------- */
+
+.orb.error .mascot {
+  animation: wobble 460ms ease-in-out 2;
 }
 
 /* The wobble is transient; the face has to stay different, or a screenshot taken
    a second later looks identical to "idle" and the user cannot tell it failed. */
-.orb.error .whale-mouth {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: scaleY(-1) translateY(-2px);
+.orb.error .m-mouth-smile {
+  opacity: 0;
 }
 
-.orb.error .whale-eyes {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: translateY(1.5px) scaleY(0.86);
+.orb.error .m-mouth-frown {
+  opacity: 1;
 }
 
-.orb.error .whale-tail {
+.orb.error .m-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateY(1.5px) scaleY(0.9);
+}
+
+.orb.error .m-brows {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateY(2px) rotate(-2deg);
+}
+
+.orb.error .m-ahoge {
   animation: none;
   transform: rotate(-14deg);
 }
 
 @keyframes wobble {
   0%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(-5deg); }
-  75% { transform: rotate(5deg); }
+  25% { transform: rotate(-4deg); }
+  75% { transform: rotate(4deg); }
 }
 
 /* ---------- 文案 ---------- */
@@ -661,18 +737,31 @@ body {
 
 /* 尊重系统的减少动效偏好 */
 @media (prefers-reduced-motion: reduce) {
-  .whale,
-  .whale-tail,
-  .whale-eye,
+  .mascot,
+  .m-bob,
+  .m-eye,
+  .m-hair-back,
+  .m-fins,
+  .m-ahoge,
+  .m-head,
   .ripple,
   .bubble,
-  .orb.thinking .whale-dots circle,
-  .orb.speaking .whale-mouth,
-  .orb.speaking .whale-spout {
+  .orb.thinking .m-dots circle,
+  .orb.speaking .m-mouth-open,
+  .orb.speaking .m-mouth-open-tongue,
+  .orb.speaking .m-burst,
+  .orb.listening .m-waves {
     animation: none !important;
   }
-  .orb.speaking .whale-spout {
-    opacity: 0.7;
+  /* 静止时仍然要能看出状态 */
+  .orb.thinking .m-dots,
+  .orb.listening .m-waves,
+  .orb.speaking .m-burst {
+    opacity: 0.9;
+  }
+  .orb.speaking .m-mouth-open,
+  .orb.speaking .m-mouth-open-tongue {
+    opacity: 1;
   }
 }
 

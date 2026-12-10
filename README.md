@@ -81,9 +81,9 @@ ai-os service enable     # 可选：登录 Windows 后自动启动
 
 ---
 
-## Charm（口袋 Agent，工作名）
+## D老师（口袋 Agent）
 
-与桌面按钮独立的产品线：对齐 Muse Charm 技术路线（设备做入口，云端跑个人 Agent），模型用 DeepSeek。最小原型在 [`charm/`](charm/)。
+与桌面按钮独立的产品线：对齐 Muse Charm 技术路线（设备做入口，云端跑个人 Agent），模型用 DeepSeek。界面与对话里自称「D老师」；代码目录与已发布地址仍为 `charm`。最小原型在 [`charm/`](charm/)。
 
 ## 桌面按钮
 

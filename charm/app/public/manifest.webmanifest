@@ -1,7 +1,7 @@
 {
-  "name": "Charm · 大肥鱼",
-  "short_name": "Charm",
-  "description": "DeepSeek 驱动的口袋助理，形象是大肥鱼",
+  "name": "D老师",
+  "short_name": "D老师",
+  "description": "DeepSeek 驱动的口袋助理 D老师",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#eef3ff",

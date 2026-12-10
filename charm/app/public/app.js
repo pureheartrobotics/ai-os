@@ -447,7 +447,7 @@ function writeString(view, offset, str) {
 
 async function startRecording() {
   if (state.recording || state.busy) return;
-  // Barge-in: talking over Charm stops the current playback.
+  // Barge-in: talking over D老师 stops the current playback.
   state.abortSpeech = true;
   try {
     player.pause();
@@ -606,7 +606,7 @@ async function refreshFeed() {
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
     if (!data.configured) {
-      feedLine.textContent = "日历订阅：未设置（只能看 Charm 里记的日程）";
+      feedLine.textContent = "日历订阅：未设置（只能看 D老师 里记的日程）";
       feedLine.className = "health";
       return;
     }
