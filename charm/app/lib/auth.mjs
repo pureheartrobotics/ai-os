@@ -3,6 +3,24 @@ import { authenticateDevice, bearerToken } from "./devices.mjs";
 import { workspaceKey } from "./workspace.mjs";
 
 /**
+ * Whether the invented local viewer may stand in for a real person.
+ *
+ * The identity helper returns that viewer whenever neither CURSOR_APP_ID nor
+ * VERCEL is set — which is true of every self-hosted deployment, not just a
+ * laptop. Left alone, a public server would accept an unauthenticated request as
+ * "Dev Viewer" and let it read and write that workspace. Measured on the
+ * long-running server: `GET /v1/me` returned 200 and `PUT /v1/me/memory` wrote.
+ *
+ * So it is opt-in, and only the local preview opts in:
+ *   - `CHARM_ALLOW_SIMULATED_IDENTITY=1` explicitly allows it (a dev box);
+ *   - `NODE_ENV=production` always refuses it, even with the flag set.
+ */
+function simulatedIdentityAllowed() {
+  if (process.env.NODE_ENV === "production") return false;
+  return process.env.CHARM_ALLOW_SIMULATED_IDENTITY === "1";
+}
+
+/**
  * Resolve the signed-in person for an API call.
  * Accepts a web Request or a Node IncomingMessage-like object.
  * Returns { ok: true, identity } or { ok: false, status, body }.
@@ -25,6 +43,19 @@ export async function requirePerson(requestOrReq) {
         ok: false,
         status: 401,
         body: { detail: "unauthorized", reason: "person_required" },
+      };
+    }
+    // A simulated viewer was never verified by anyone. Accepting it in a
+    // deployment hands every anonymous caller the same workspace.
+    if (identity.simulated && !simulatedIdentityAllowed()) {
+      return {
+        ok: false,
+        status: 401,
+        body: {
+          detail: "unauthorized",
+          reason: "simulated_identity_disabled",
+          hint: "设备请用配对令牌；网页端需要 Cursor 登录",
+        },
       };
     }
     return { ok: true, identity };

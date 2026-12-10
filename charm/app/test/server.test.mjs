@@ -61,16 +61,16 @@ test("serves the shared route table and static assets", async (t) => {
   t.after(() => child.kill("SIGKILL"));
   await waitForPort(PORT);
 
-  // A handler route.
+  // A handler route. Unauthenticated now refuses: the long-running server must
+  // never accept the invented local viewer, so this must be 401, not 200 with
+  // someone else's workspace attached.
   const me = await fetch(`http://127.0.0.1:${PORT}/v1/me`);
-  assert.equal(me.status, 200);
-  const body = await me.json();
-  assert.ok("usage" in body, "the identity route must include the daily quota");
+  assert.equal(me.status, 401);
+  assert.equal((await me.json()).reason, "simulated_identity_disabled");
 
-  // The new outbox route.
+  // The outbox route exists and enforces the same rule.
   const announcements = await fetch(`http://127.0.0.1:${PORT}/v1/me/reminders/announcements`);
-  assert.equal(announcements.status, 200);
-  assert.ok(Array.isArray((await announcements.json()).announcements));
+  assert.equal(announcements.status, 401);
 
   // A static asset, with the long cache the asset path uses.
   const asset = await fetch(`http://127.0.0.1:${PORT}/mascot.webp`);
