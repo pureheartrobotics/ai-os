@@ -14,6 +14,7 @@
  *      shared by everyone who can open the app.
  */
 import { sql } from "./db.mjs";
+import * as egress from "./egress.mjs";
 import { fenceUntrusted, neutralizeField } from "./untrusted.mjs";
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
@@ -43,14 +44,18 @@ export function resolveImapHost(user, env = process.env) {
 /** Configuration is only complete when all three pieces exist. */
 export function mailConfig(env = process.env) {
   const user = String(env.MAIL_IMAP_USER || "").trim();
-  const pass = String(env.MAIL_IMAP_PASSWORD || "");
   const host = resolveImapHost(user, env);
-  if (!user || !pass) return { configured: false, reason: "missing-credentials" };
+  // The password is not copied into this object: it is fetched from the egress
+  // module at connect time, so a config that gets logged or passed around cannot
+  // carry a credential with it.
+  const ready = egress.purposeReady("imap", env) && Boolean(user);
+  if (!ready) return { configured: false, reason: "missing-credentials" };
   if (!host) return { configured: false, reason: "unknown-provider" };
+  const allowed = egress.hostAllowed("imap", host, env);
+  if (!allowed.ok) return { configured: false, reason: allowed.reason };
   return {
     configured: true,
     user,
-    pass,
     host,
     port: Number(env.MAIL_IMAP_PORT || 993),
     // The mailbox belongs to exactly one person; see mailConfigFor().
@@ -121,11 +126,14 @@ export async function fetchSummary(config, { clientFactory, max = MAX_MESSAGES }
     clientFactory ||
     (async (cfg) => {
       const { ImapFlow } = await import("imapflow");
+      // Credential fetched here, at the moment of connecting, and not stored on
+      // the object that travels through the rest of the code.
+      const pass = egress.credentialFor("imap");
       return new ImapFlow({
         host: cfg.host,
         port: cfg.port,
         secure: true,
-        auth: { user: cfg.user, pass: cfg.pass },
+        auth: { user: cfg.user, pass },
         logger: false,
         // Fail fast rather than leaving a voice turn hanging on a slow server.
         connectionTimeout: TIMEOUT_MS,

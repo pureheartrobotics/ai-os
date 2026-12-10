@@ -5,6 +5,8 @@ import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs"
 import { addReminder, listUntimedReminders, listUpcomingReminders, scheduleReminder } from "./reminders.mjs";
 import { neutralizeField } from "./untrusted.mjs";
 import * as audit from "./audit.mjs";
+import * as egress from "./egress.mjs";
+import { createTaint, mayUseWebTools, taintIfSuspicious } from "./taint.mjs";
 import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs";
 import {
   cachedSummary,
@@ -20,13 +22,13 @@ import {
   readEntries,
 } from "./memory-distill.mjs";
 
-const API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
+// Readiness only: the actual key is attached by `egress.call`, so this module
+// never holds it long enough to leak it into a request body.
+// Only whether the key exists; the value never enters this module.
+const KEY_AVAILABLE = egress.purposeReady("deepseek");
 const MODEL = process.env.CHARM_MODEL || "deepseek-flash";
 const VOICE = process.env.CHARM_VOICE_ID || "stella";
-const BASE = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(
-  /\/$/,
-  ""
-);
+const BASE = egress.baseUrlFor("deepseek", "https://api.deepseek.com");
 
 export const MAX_TEXT_CHARS = 2000;
 export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
@@ -63,8 +65,8 @@ export function healthPayload() {
   return {
     ok: true,
     model: MODEL,
-    has_api_key: Boolean(API_KEY),
-    sample_mode: !API_KEY,
+    has_api_key: KEY_AVAILABLE,
+    sample_mode: !KEY_AVAILABLE,
     storage: "database",
     search_tools: true,
   };
@@ -363,14 +365,13 @@ async function deepseekChat(messages, { tools = true, timeoutMs = CHAT_TIMEOUT_M
   if (tools) {
     body.tools = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }];
   }
-  const res = await fetch(`${BASE}/chat/completions`, {
+  // Every outbound call names its purpose; `deepseek` is the only thing allowed
+  // to reach the model host, and the credential is attached there, not here.
+  const res = await egress.call("deepseek", `${BASE}/chat/completions`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${API_KEY}`,
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
+    timeoutMs,
   });
   if (!res.ok) {
     const t = await res.text();
@@ -391,11 +392,11 @@ async function deepseekChat(messages, { tools = true, timeoutMs = CHAT_TIMEOUT_M
 async function deepseekAsr(bytes, filename = "speech.wav") {
   const form = new FormData();
   form.append("file", new Blob([bytes]), filename);
-  const res = await fetch(`${BASE}/v1/tools/asr`, {
+  // No Content-Type here: fetch sets the multipart boundary itself.
+  const res = await egress.call("deepseek", `${BASE}/v1/tools/asr`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${API_KEY}` },
     body: form,
-    signal: AbortSignal.timeout(ASR_TIMEOUT_MS),
+    timeoutMs: ASR_TIMEOUT_MS,
   });
   if (!res.ok) throw new Error(`asr ${res.status}: ${(await res.text()).slice(0, 400)}`);
   const data = await res.json();
@@ -403,19 +404,16 @@ async function deepseekAsr(bytes, filename = "speech.wav") {
 }
 
 async function deepseekTts(text) {
-  const res = await fetch(`${BASE}/v1/tools/tts`, {
+  const res = await egress.call("deepseek", `${BASE}/v1/tools/tts`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${API_KEY}`,
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       text,
       voice_id: VOICE,
       format: "wav",
       filter_markdown: true,
     }),
-    signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+    timeoutMs: TTS_TIMEOUT_MS,
   });
   if (!res.ok) throw new Error(`tts ${res.status}: ${(await res.text()).slice(0, 400)}`);
   return Buffer.from(await res.arrayBuffer());
@@ -425,10 +423,32 @@ function mockReply(userText) {
   return `（样例模式：还没绑定 DeepSeek Key。）我听到了：「${userText}」。绑定 Key 后我会真的帮你记事和提醒。`;
 }
 
+/**
+ * Decide this turn's taint from what it actually read.
+ *
+ * Pulled out of `runTurn` so it is reachable in tests: the surrounding branch only
+ * runs when a model key exists, so logic kept inline there would never be
+ * exercised by the suite — which is how a boundary quietly stops working.
+ */
+export function assessTaint({ calendarText = "", mailText = "", memoryBlock = "", reminderBlock = "" } = {}) {
+  const taint = createTaint();
+
+  // A feed or mailbox is written by strangers, so any of it counts.
+  if (calendarText) taint.mark("calendar", "读取了日历订阅");
+  if (mailText) taint.mark("mail", "读取了收件箱");
+
+  // Memory and reminders are the user's own: only their wording can taint a turn,
+  // because a poisoned entry was written by a hijacked turn and says so.
+  taintIfSuspicious(taint, "memory", memoryBlock);
+  taintIfSuspicious(taint, "reminder", reminderBlock);
+
+  return taint;
+}
+
 export async function runTurn(userKey, userText) {
   const state = await getUserState(userKey);
   let raw;
-  if (!API_KEY) {
+  if (!KEY_AVAILABLE) {
     raw = mockReply(userText);
   } else {
     const picked = selectMemory(state.memory, userText);
@@ -436,6 +456,16 @@ export async function runTurn(userKey, userText) {
     const mail = await mailContext(userKey, userText).catch(() => ({ text: "" }));
     const upcoming = (await listUpcomingReminders(userKey, { limit: 5 }).catch(() => [])) || [];
     const untimed = (await listUntimedReminders(userKey, { limit: 5 }).catch(() => [])) || [];
+
+    // One taint per turn. It never leaves this function, so it cannot bleed into
+    // another turn or another user on the same warm instance.
+    const taint = assessTaint({
+      calendarText: calendar.text,
+      mailText: mail.text,
+      memoryBlock: renderMemoryBlocks(picked),
+      reminderBlock: renderReminderBlock(upcoming, untimed),
+    });
+
     const messages = [
       {
         role: "system",
@@ -449,14 +479,41 @@ export async function runTurn(userKey, userText) {
       },
       { role: "user", content: userText },
     ];
-    const useTools = wantsWebTools(userText);
+
+    // The taint rule in practice: a turn that read third-party content does not
+    // get the model's own web search, because that is an automatic outbound
+    // allowance that hostile text would like to redirect.
+    const useTools = wantsWebTools(userText) && mayUseWebTools(taint);
     try {
       raw = await deepseekChat(messages, { tools: useTools });
     } catch (e) {
       // Search is the usual source of slow turns; retry the plain path once.
       raw = await deepseekChat(messages, { tools: false });
     }
+
+    const actions = parseActions(raw);
+    const reply = stripActions(raw) || "好的。";
+    const pending = actions.length ? await enqueueApprovals(userKey, actions) : [];
+
+    if (taint.isTainted()) {
+      // Record it: "why didn't it search?" should have an answer.
+      await audit.record(userKey, "egress_restricted", {
+        decision: "restricted",
+        detail: { sources: taint.sources(), reasons: taint.reasons() },
+      });
+    }
+
+    return {
+      reply,
+      pending_approvals: pending,
+      tool_trace: actions.map((a) => ({ name: a.name, pending: true })),
+      sample_mode: !KEY_AVAILABLE,
+      used_web_tools: useTools,
+      egress_restricted: taint.isTainted(),
+      taint_sources: taint.sources(),
+    };
   }
+
   const actions = parseActions(raw);
   const reply = stripActions(raw) || "好的。";
   const pending = actions.length ? await enqueueApprovals(userKey, actions) : [];
@@ -464,8 +521,10 @@ export async function runTurn(userKey, userText) {
     reply,
     pending_approvals: pending,
     tool_trace: actions.map((a) => ({ name: a.name, pending: true })),
-    sample_mode: !API_KEY,
-    used_web_tools: API_KEY ? wantsWebTools(userText) : false,
+    sample_mode: !KEY_AVAILABLE,
+    used_web_tools: false,
+    egress_restricted: false,
+    taint_sources: [],
   };
 }
 
@@ -723,7 +782,7 @@ async function distillFact(rawLine, memory) {
   const fallback = normalizeFact(rawLine);
   if (!fallback) return { kind: "none" };
 
-  if (!API_KEY) return { kind: "fact", text: fallback };
+  if (!KEY_AVAILABLE) return { kind: "fact", text: fallback };
 
   try {
     const reply = await deepseekChat(buildDistillMessages(rawLine, entries), {
@@ -740,11 +799,11 @@ async function distillFact(rawLine, memory) {
 }
 
 export async function asrBytes(bytes, filename) {
-  if (!API_KEY) return "（样例）帮我周五订四人桌";
+  if (!KEY_AVAILABLE) return "（样例）帮我周五订四人桌";
   return deepseekAsr(bytes, filename);
 }
 
 export async function speakText(text) {
-  if (!API_KEY) return null;
+  if (!KEY_AVAILABLE) return null;
   return deepseekTts(text);
 }
