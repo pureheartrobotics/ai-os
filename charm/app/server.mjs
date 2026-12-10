@@ -22,6 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isApiPath, match } from "./src/routes.mjs";
 import { scanAndEnqueue } from "./lib/reminder-scan.mjs";
+import { startMetricsLogging } from "./lib/metrics.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -188,3 +189,14 @@ server.listen(PORT, HOST, () => {
   log(`listening on http://${HOST}:${PORT}`);
   startScheduler();
 });
+
+/**
+ * Periodic metrics line.
+ *
+ * A single JSON line per interval, so `journalctl -u charm-server | grep metrics`
+ * gives a usable series without per-request noise drowning it.
+ */
+const METRICS_INTERVAL_MS = Number(process.env.CHARM_METRICS_INTERVAL_MS || 60_000);
+if (METRICS_INTERVAL_MS > 0) {
+  startMetricsLogging({ intervalMs: METRICS_INTERVAL_MS, log });
+}

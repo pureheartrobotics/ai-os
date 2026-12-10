@@ -14,6 +14,7 @@ import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
 import { authenticateDevice } from "../../lib/devices.mjs";
 import { cancelReminder, completeReminder } from "../../lib/reminders.mjs";
 import { claimAnnouncementsForSpeech, scanAndEnqueue } from "../../lib/reminder-scan.mjs";
+import { metricsSnapshot } from "../../lib/metrics.mjs";
 import * as audit from "../../lib/audit.mjs";
 import { listGrants, revoke } from "../../lib/grants.mjs";
 
@@ -58,6 +59,14 @@ export default async function handler(req, res) {
   try {
     const url = new URL(req.url || "/", "http://local");
     const action = url.searchParams.get("action") || "";
+
+    if (req.method === "GET" && action === "metrics") {
+      // Aggregates only: counts and duration buckets, no user keys or content.
+      // Behind the internal token like everything else, so a log scraper or the
+      // operator can read it but a visitor cannot.
+      sendJson(res, 200, metricsSnapshot());
+      return;
+    }
 
     if (req.method === "GET" && action === "context") {
       // `q` is what the user just said, so we only send the memory that matters
