@@ -41,6 +41,14 @@ const PURPOSES = {
     credential: "MAIL_IMAP_PASSWORD",
     description: "只读收件箱",
   },
+  smtp: {
+    hosts: null, // from the provider table in mail-send.mjs
+    // Its own credential, not the IMAP password: sending can be enabled or
+    // revoked independently of reading, so an operator can allow the inbox to be
+    // read while mail can never be written.
+    credential: "MAIL_SMTP_PASSWORD",
+    description: "发送邮件",
+  },
   feed: {
     allowAnyHost: true,
     credential: null,

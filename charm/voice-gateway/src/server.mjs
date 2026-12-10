@@ -242,7 +242,7 @@ async function handleTurn(ws, session, userKey, transcript) {
  * assert the same set of names for that reason.
  */
 const ACTION_RE =
-  /\[\[ACTION:(notes_write|reminders_add|memory_append|calendar_add|reminder_schedule)\|([^\]]*)\]\]/g;
+  /\[\[ACTION:(notes_write|reminders_add|memory_append|calendar_add|reminder_schedule|mail_send)\|([^\]]*)\]\]/g;
 
 function extractActions(text) {
   const actions = [];
@@ -285,6 +285,16 @@ function extractActions(text) {
         name,
         payload: { match: parts[0] || "", when: parts[1] || "" },
         summary: `给「${parts[0] || ""}」定时间：${parts[1] || ""}`,
+      });
+    } else if (name === "mail_send") {
+      actions.push({
+        name,
+        payload: {
+          to: parts[0] || "",
+          subject: parts[1] || "",
+          body: parts.slice(2).join("|") || "",
+        },
+        summary: `发邮件给 ${parts[0] || "（未写收件人）"}：${parts[1] || "（无主题）"}`,
       });
     }
   }

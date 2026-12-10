@@ -145,6 +145,16 @@ create table if not exists charm_reminder_outbox (
 );
 create index if not exists charm_reminder_outbox_user
   on charm_reminder_outbox (user_key, created_at desc);
+create table if not exists charm_mail_sent (
+  id text primary key,
+  user_key text not null,
+  to_addresses text not null,
+  subject text not null,
+  body_preview text not null default '',
+  message_id text,
+  sent_at timestamptz not null default now()
+);
+create index if not exists charm_mail_sent_user on charm_mail_sent (user_key, sent_at desc);
 `;
 /**
  * Additive migrations for databases created before a column existed.
