@@ -12,6 +12,12 @@ set -euo pipefail
 
 SRC_TAR="${1:-}"
 DOMAIN="${DOMAIN:-}"
+# `set -u` is on, so every variable the rest of the script reads must be defined
+# here. CHARM_REF was only ever used inside an expansion default, which assigns
+# nothing — the first bare `$CHARM_REF` aborted the run with "unbound variable".
+CHARM_REF="${CHARM_REF:-main}"
+CHARM_REPO_TARBALL="${CHARM_REPO_TARBALL:-}"
+CHARM_NODE_VERSION="${CHARM_NODE_VERSION:-v20.18.1}"
 APP_DIR=/opt/charm
 ENV_FILE=/etc/charm/charm.env
 SERVICE_USER=charm
@@ -23,6 +29,18 @@ if [[ "$(id -u)" -ne 0 ]]; then
 	echo "请用 sudo 运行" >&2
 	exit 1
 fi
+
+# Resolve where this script lives before moving away from the caller's cwd: a
+# relative "$0" would stop resolving once we cd out of it.
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF_REPO="$(cd "$SELF_DIR/../.." && pwd 2>/dev/null || true)"
+
+# Run from a directory every account can reach. Started from /root (the usual
+# place after `sudo su -`), every `sudo -u postgres|charm` call fails with
+# "could not change directory to /root: Permission denied" — a confusing error
+# that looks like a permissions bug in the app. Every path below is absolute, so
+# moving to / costs nothing.
+cd /
 
 # ---------- 1. 系统依赖 ----------
 say "系统依赖"
@@ -181,9 +199,22 @@ say "源代码"
 #   both absent + no network  fail with a clear message
 # The self-download path is what makes a one-line install possible from a VNC
 # console, where getting a file in is the awkward part.
-REPO_TARBALL="${CHARM_REPO_TARBALL:-https://codeload.github.com/pureheartrobotics/ai-os/tar.gz/refs/heads/${CHARM_REF:-main}}"
+REPO_TARBALL="${CHARM_REPO_TARBALL:-https://codeload.github.com/pureheartrobotics/ai-os/tar.gz/refs/heads/$CHARM_REF}"
 
-if [[ -z "$SRC_TAR" ]]; then
+# If this script was run from inside an extracted source tree, use that tree.
+# Downloading again would fetch whatever branch CHARM_REF names — which is how
+# you end up deploying `main` while having just run a branch's script.
+if [[ -z "$SRC_TAR" && -n "$SELF_REPO" && -d "$SELF_REPO/charm/app" ]]; then
+	say "使用随脚本一起解出的源码（$SELF_REPO）"
+	PACK_LAYOUT="self"
+	install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 755 "$APP_DIR"
+	rsync -a --delete "$SELF_REPO"/ "$APP_DIR"/
+	chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR"
+	echo "已同步到 $APP_DIR"
+	SKIP_FETCH=1
+fi
+
+if [[ -z "$SRC_TAR" && -z "${SKIP_FETCH:-}" ]]; then
 	say "从仓库下载（$CHARM_REF）"
 	TMP_DL="$(mktemp -d)"
 	if curl -fsSL --max-time 120 "$REPO_TARBALL" -o "$TMP_DL/src.tar.gz"; then
@@ -414,7 +445,8 @@ if [[ -f "$ENV_FILE" ]]; then
 	TOKEN="$(grep -E '^CHARM_OWNER_TOKEN=' "$ENV_FILE" | cut -d= -f2- || true)"
 	if [[ -n "$TOKEN" ]]; then
 		code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
-			-H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/v1/me || echo 000)"
+			-H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/v1/me 2>/dev/null || true)"
+		code="${code:-000}"
 		if [[ "$code" == "200" ]]; then
 			SELFTEST="通过（/v1/me 返回 200，所有者令牌有效）"
 		else
