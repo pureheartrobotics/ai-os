@@ -1,10 +1,10 @@
 {
-  "name": "Charm",
+  "name": "Charm · 大肥鱼",
   "short_name": "Charm",
-  "description": "Pocket DeepSeek agent shell",
+  "description": "DeepSeek 驱动的口袋助理，形象是大肥鱼",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b1412",
-  "theme_color": "#0b1412",
+  "background_color": "#eef3ff",
+  "theme_color": "#4d6bfe",
   "lang": "zh-CN"
 }

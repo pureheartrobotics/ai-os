@@ -6,31 +6,155 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#0b1412" />
+    <meta name="theme-color" content="#4d6bfe" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Charm</title>
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <title>Charm · 大肥鱼</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div class="atmosphere" aria-hidden="true"></div>
+    <div class="atmosphere" aria-hidden="true">
+      <!-- 飘浮的小气泡，纯装饰 -->
+      <span class="bubble b1"></span>
+      <span class="bubble b2"></span>
+      <span class="bubble b3"></span>
+      <span class="bubble b4"></span>
+      <span class="bubble b5"></span>
+    </div>
 
     <main class="shell">
       <header class="brand-stage">
-        <p class="eyebrow">DeepSeek · pocket agent</p>
+        <p class="eyebrow">DeepSeek · 大肥鱼</p>
         <h1 class="brand">Charm</h1>
-        <p class="lede">按住说话，把事交给云端的你。</p>
+        <p class="lede">按住说话，把事交给这条小鱼。</p>
       </header>
 
       <section class="stage" aria-live="polite">
         <div id="orb" class="orb idle" data-state="idle">
-          <span class="orb-ring"></span>
-          <span class="orb-core"></span>
+          <span class="ripple"></span>
+          <span class="ripple r2"></span>
+
+          <svg
+            class="whale"
+            viewBox="0 0 210 200"
+            role="img"
+            aria-label="大肥鱼"
+          >
+            <defs>
+              <linearGradient id="bodyGrad" x1="0" y1="0" x2="0.4" y2="1">
+                <stop offset="0%" stop-color="#7d97ff" />
+                <stop offset="55%" stop-color="#4d6bfe" />
+                <stop offset="100%" stop-color="#3a51d6" />
+              </linearGradient>
+              <linearGradient id="tailGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#6b87ff" />
+                <stop offset="100%" stop-color="#3a51d6" />
+              </linearGradient>
+              <linearGradient id="bellyGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ffffff" />
+                <stop offset="100%" stop-color="#d9e3ff" />
+              </linearGradient>
+              <clipPath id="bodyClip">
+                <path
+                  d="M170 106 C170 143 137 168 96 168 C52 168 22 141 22 103 C22 68 53 44 96 44 C140 44 170 72 170 106 Z"
+                />
+              </clipPath>
+            </defs>
+
+            <!-- 尾巴 -->
+            <path
+              class="whale-tail"
+              d="M158 100 C176 90 190 76 198 58 C203 84 203 124 198 150 C190 132 176 114 158 106 Z"
+              fill="url(#tailGrad)"
+            />
+
+            <!-- 胸鳍 -->
+            <path
+              class="whale-fin"
+              d="M74 158 C64 176 72 192 92 194 C86 178 84 166 88 156 Z"
+              fill="#3a51d6"
+            />
+
+            <!-- 身体 -->
+            <path
+              class="whale-body"
+              d="M170 106 C170 143 137 168 96 168 C52 168 22 141 22 103 C22 68 53 44 96 44 C140 44 170 72 170 106 Z"
+              fill="url(#bodyGrad)"
+            />
+
+            <!-- 肚子 -->
+            <g clip-path="url(#bodyClip)">
+              <ellipse cx="94" cy="142" rx="56" ry="44" fill="url(#bellyGrad)" />
+            </g>
+
+            <!-- 头顶喷水 -->
+            <g class="whale-spout">
+              <path
+                d="M70 46 C63 32 68 20 79 12"
+                stroke="#8fd0ff"
+                stroke-width="5"
+                stroke-linecap="round"
+                fill="none"
+              />
+              <circle cx="81" cy="10" r="5" fill="#8fd0ff" />
+              <circle cx="65" cy="16" r="3.4" fill="#8fd0ff" opacity="0.85" />
+              <circle cx="92" cy="20" r="2.6" fill="#8fd0ff" opacity="0.7" />
+            </g>
+
+            <!-- 眼睛 -->
+            <g class="whale-eyes">
+              <ellipse class="whale-eye" cx="62" cy="98" rx="9" ry="10" fill="#1b2547" />
+              <circle cx="59" cy="94" r="3.4" fill="#ffffff" />
+              <circle cx="65" cy="102" r="1.7" fill="#ffffff" opacity="0.8" />
+
+              <ellipse class="whale-eye" cx="95" cy="92" rx="9" ry="10" fill="#1b2547" />
+              <circle cx="92" cy="88" r="3.4" fill="#ffffff" />
+              <circle cx="98" cy="96" r="1.7" fill="#ffffff" opacity="0.8" />
+            </g>
+
+            <!-- 腮红 -->
+            <ellipse cx="42" cy="110" rx="8.5" ry="5.4" fill="#ff9fb2" opacity="0.55" />
+            <ellipse cx="116" cy="104" rx="8.5" ry="5.4" fill="#ff9fb2" opacity="0.5" />
+
+            <!-- 嘴（说话时开合） -->
+            <path
+              class="whale-mouth"
+              d="M70 116 q10 9 21 0"
+              stroke="#1b2547"
+              stroke-width="3.2"
+              stroke-linecap="round"
+              fill="none"
+            />
+
+            <!-- 「在听」时的小圆嘴：一个明确的信号，而不是只把眼睛放大 -->
+            <ellipse
+              class="whale-mouth-o"
+              cx="80"
+              cy="119"
+              rx="6"
+              ry="7"
+              fill="#1b2547"
+            />
+
+            <!-- 「在听」时的声波：鲸鱼朝向左边，所以画在左侧才有意义 -->
+            <g class="whale-waves" stroke="#4d6bfe" stroke-width="3.4" fill="none" stroke-linecap="round">
+              <path d="M16 78 q-11 16 0 32" />
+              <path d="M6 68 q-17 26 0 52" opacity="0.7" />
+            </g>
+
+            <!-- 思考时的小点点 -->
+            <g class="whale-dots">
+              <circle cx="150" cy="52" r="4.2" fill="#4d6bfe" />
+              <circle cx="164" cy="42" r="5.2" fill="#4d6bfe" />
+              <circle cx="180" cy="30" r="6.2" fill="#4d6bfe" />
+            </g>
+          </svg>
         </div>
+
         <p id="status" class="status">待命</p>
         <p id="transcript" class="transcript" hidden></p>
-        <p id="reply" class="reply">按住下方按钮开始。</p>
+        <p id="reply" class="reply">按住下面的按钮，跟我说句话吧。</p>
       </section>
 
       <section class="controls">
@@ -50,28 +174,28 @@
             type="text"
             enterkeyhint="send"
             autocomplete="off"
-            placeholder="或打字…"
+            placeholder="也可以打字…"
           />
           <button type="submit" class="send">发送</button>
         </form>
       </section>
 
-      <section id="approvals" class="approvals" hidden>
+      <section id="approvals" class="card" hidden>
         <h2>待确认</h2>
         <ul id="approvalList"></ul>
       </section>
 
-      <section id="today" class="approvals" hidden>
+      <section id="today" class="card" hidden>
         <h2>接下来</h2>
         <ul id="todayList"></ul>
       </section>
 
-      <section id="grants" class="approvals" hidden>
+      <section id="grants" class="card" hidden>
         <h2>已记住的授权</h2>
         <ul id="grantList"></ul>
       </section>
 
-      <section id="audit" class="approvals" hidden>
+      <section id="audit" class="card" hidden>
         <h2>操作记录</h2>
         <ul id="auditList"></ul>
       </section>

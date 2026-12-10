@@ -1,19 +1,24 @@
 :root {
-  --ink: #07110f;
-  --ink-2: #0f1f1b;
-  --foam: #e8f2ec;
-  --mist: rgba(232, 242, 236, 0.72);
-  --brass: #c6a15b;
-  --brass-hot: #e4c57a;
-  --pine: #1f6b57;
-  --pine-glow: rgba(44, 140, 112, 0.45);
-  --danger: #c45b4a;
-  --ok: #3d9a74;
+  --brand: #4d6bfe;
+  --brand-deep: #3a51d6;
+  --brand-soft: #dfe6ff;
+  --sky: #eef3ff;
+  --sky-2: #e3ecff;
+  --card: #ffffff;
+  --ink: #1f2a44;
+  --ink-soft: #5b6883;
+  --ink-faint: #8b96ad;
+  --blush: #ff9fb2;
+  --mint: #4cc9a4;
+  --danger: #f0726a;
+  --ok: #2fa87f;
+  --radius-card: 1.15rem;
   --radius-ctl: 999px;
-  --font-brand: "Iowan Old Style", "Palatino Linotype", "Songti SC", Georgia, serif;
-  --font-ui: ui-sans-serif, system-ui, -apple-system, "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  color-scheme: dark;
+  --shadow-soft: 0 10px 30px rgba(77, 107, 254, 0.12);
+  --shadow-btn: 0 10px 24px rgba(77, 107, 254, 0.32);
+  --font-brand: "Nunito", "Quicksand", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-ui: "Nunito", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color-scheme: light;
 }
 
 * {
@@ -24,8 +29,8 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  background: var(--ink);
-  color: var(--foam);
+  background: var(--sky);
+  color: var(--ink);
   font-family: var(--font-ui);
   -webkit-tap-highlight-color: transparent;
 }
@@ -35,26 +40,45 @@ body {
   overflow-x: hidden;
 }
 
+/* ---------- 背景：浅蓝水面 + 飘浮气泡 ---------- */
+
 .atmosphere {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  overflow: hidden;
   background:
-    radial-gradient(ellipse 80% 55% at 50% -10%, rgba(198, 161, 91, 0.22), transparent 55%),
-    radial-gradient(ellipse 70% 50% at 80% 90%, rgba(31, 107, 87, 0.35), transparent 60%),
-    radial-gradient(ellipse 60% 40% at 10% 70%, rgba(15, 40, 36, 0.9), transparent 50%),
-    linear-gradient(165deg, #050a09 0%, #0b1412 45%, #10201b 100%);
+    radial-gradient(circle at 50% -12%, #ffffff 0%, rgba(255, 255, 255, 0) 52%),
+    radial-gradient(circle at 88% 8%, #dbe6ff 0%, rgba(219, 230, 255, 0) 46%),
+    radial-gradient(circle at 8% 92%, #e6f0ff 0%, rgba(230, 240, 255, 0) 50%),
+    linear-gradient(180deg, #f5f8ff 0%, #e9f0ff 48%, #dfe9ff 100%);
 }
 
-.atmosphere::after {
-  content: "";
+.bubble {
   position: absolute;
-  inset: 0;
-  opacity: 0.35;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
-  mix-blend-mode: soft-light;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, #ffffff, rgba(255, 255, 255, 0.35));
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.9);
+  opacity: 0.75;
+  animation: drift 14s ease-in-out infinite;
 }
+
+.b1 { width: 26px; height: 26px; left: 8%; bottom: -40px; animation-duration: 13s; }
+.b2 { width: 15px; height: 15px; left: 22%; bottom: -60px; animation-duration: 17s; animation-delay: 2.4s; }
+.b3 { width: 34px; height: 34px; right: 12%; bottom: -70px; animation-duration: 19s; animation-delay: 1.2s; }
+.b4 { width: 12px; height: 12px; right: 28%; bottom: -50px; animation-duration: 15s; animation-delay: 4s; }
+.b5 { width: 20px; height: 20px; left: 50%; bottom: -80px; animation-duration: 21s; animation-delay: 0.6s; }
+
+@keyframes drift {
+  0% { transform: translateY(0) translateX(0) scale(0.9); opacity: 0; }
+  12% { opacity: 0.8; }
+  50% { transform: translateY(-46vh) translateX(14px) scale(1); }
+  88% { opacity: 0.6; }
+  100% { transform: translateY(-92vh) translateX(-10px) scale(1.05); opacity: 0; }
+}
+
+/* ---------- 布局 ---------- */
 
 .shell {
   position: relative;
@@ -62,48 +86,50 @@ body {
   width: min(28rem, 100%);
   margin: 0 auto;
   min-height: 100dvh;
-  padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem
-    max(1.5rem, env(safe-area-inset-bottom));
+  padding: max(1.1rem, env(safe-area-inset-top)) 1.15rem
+    max(1.4rem, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1.05rem;
 }
 
 .brand-stage {
   text-align: center;
-  padding-top: 0.5rem;
-  animation: rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  padding-top: 0.35rem;
+  animation: rise 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .eyebrow {
-  margin: 0 0 0.45rem;
-  font-size: 0.72rem;
-  letter-spacing: 0.16em;
+  margin: 0 0 0.3rem;
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--brass);
-  font-weight: 500;
+  color: var(--brand);
+  font-weight: 800;
 }
 
 .brand {
   margin: 0;
   font-family: var(--font-brand);
-  font-weight: 700;
-  font-size: clamp(3.2rem, 14vw, 4.4rem);
-  line-height: 0.95;
-  letter-spacing: -0.03em;
-  background: linear-gradient(180deg, #f4efe3 10%, #c6a15b 120%);
+  font-weight: 800;
+  font-size: clamp(2.5rem, 11vw, 3.2rem);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  background: linear-gradient(180deg, #6f89ff 0%, var(--brand-deep) 88%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
 .lede {
-  margin: 0.7rem auto 0;
+  margin: 0.5rem auto 0;
   max-width: 16rem;
-  color: var(--mist);
-  font-size: 0.98rem;
-  line-height: 1.45;
+  color: var(--ink-soft);
+  font-size: 0.93rem;
+  line-height: 1.5;
 }
+
+/* ---------- 小鲸鱼舞台 ---------- */
 
 .stage {
   flex: 1;
@@ -112,95 +138,273 @@ body {
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 0.85rem;
-  min-height: 14rem;
-  animation: rise 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: 80ms;
+  gap: 0.6rem;
+  min-height: 15rem;
+  animation: rise 820ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: 70ms;
 }
 
 .orb {
   position: relative;
-  width: min(46vw, 11.5rem);
-  height: min(46vw, 11.5rem);
-  border-radius: 50%;
+  width: min(64vw, 15rem);
+  height: min(64vw, 15rem);
   display: grid;
   place-items: center;
 }
 
-.orb-core {
-  width: 62%;
-  height: 62%;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 35% 30%, #f0e2b8, transparent 35%),
-    radial-gradient(circle at 50% 55%, #2f8f74, #12362c 70%, #0a1a16 100%);
-  box-shadow:
-    0 0 0 1px rgba(230, 210, 150, 0.2),
-    0 18px 40px rgba(0, 0, 0, 0.45),
-    inset 0 -10px 24px rgba(0, 0, 0, 0.35);
-  transition: transform 280ms ease, filter 280ms ease;
+.whale {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  overflow: visible;
+  animation: float 4.6s ease-in-out infinite;
+  filter: drop-shadow(0 14px 22px rgba(58, 81, 214, 0.24));
 }
 
-.orb-ring {
+/* 水面涟漪 */
+.ripple {
   position: absolute;
-  inset: 0;
+  bottom: 6%;
+  width: 78%;
+  height: 16%;
   border-radius: 50%;
-  border: 1px solid rgba(198, 161, 91, 0.35);
-  box-shadow: 0 0 28px var(--pine-glow);
-  animation: breathe 4.2s ease-in-out infinite;
+  border: 2px solid rgba(77, 107, 254, 0.28);
+  animation: ripple 3.6s ease-out infinite;
 }
 
-.orb.listening .orb-core {
-  transform: scale(1.06);
-  filter: saturate(1.2);
+.ripple.r2 {
+  animation-delay: 1.8s;
 }
 
-.orb.listening .orb-ring {
-  animation: pulse 1.1s ease-out infinite;
-  border-color: rgba(228, 197, 122, 0.75);
+@keyframes ripple {
+  0% { transform: scale(0.7); opacity: 0.7; }
+  100% { transform: scale(1.35); opacity: 0; }
 }
 
-.orb.thinking .orb-ring {
-  animation: spin-soft 2.4s linear infinite;
-  border-style: dashed;
+@keyframes float {
+  0%, 100% { transform: translateY(0) rotate(-1.4deg); }
+  50% { transform: translateY(-10px) rotate(1.4deg); }
 }
 
-.orb.speaking .orb-core {
-  animation: speak-bob 0.9s ease-in-out infinite;
+/* 眼睛：偶尔眨眼 */
+.whale-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: blink 5.6s ease-in-out infinite;
 }
+
+@keyframes blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.08); }
+  98% { transform: scaleY(1); }
+}
+
+/* 尾巴：常态轻摆 */
+.whale-tail {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: wag 2.8s ease-in-out infinite;
+}
+
+@keyframes wag {
+  0%, 100% { transform: rotate(-5deg); }
+  50% { transform: rotate(7deg); }
+}
+
+/* 默认隐藏：喷水 / 思考点 / 圆嘴 / 声波 */
+.whale-spout {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: bottom center;
+}
+
+.whale-dots {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.whale-mouth-o,
+.whale-waves {
+  opacity: 0;
+}
+
+/* SVG transforms need an explicit box, or translateX is measured from the document. */
+.whale-waves {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* ---------- 状态：在听（尾巴快摆 + 眼睛睁大 + 涟漪加快） ---------- */
+
+.orb.listening .whale {
+  animation-duration: 2.1s;
+}
+
+.orb.listening .whale-tail {
+  animation-duration: 0.7s;
+}
+
+.orb.listening .whale-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(1.08);
+}
+
+/* A round "o" mouth reads as listening at a glance; scaled eyes alone were too
+   subtle to tell apart from idle in a still frame. */
+.orb.listening .whale-mouth {
+  opacity: 0;
+}
+
+.orb.listening .whale-mouth-o {
+  opacity: 1;
+}
+
+.orb.listening .whale-waves {
+  opacity: 1;
+  animation: waves 1.4s ease-in-out infinite;
+}
+
+@keyframes waves {
+  0%, 100% { opacity: 0.35; transform: translateX(0); }
+  50% { opacity: 1; transform: translateX(-3px); }
+}
+
+.orb.listening .ripple {
+  animation-duration: 1.5s;
+  border-color: rgba(77, 107, 254, 0.5);
+}
+
+/* ---------- 状态：在想（气泡点 + 轻微上浮） ---------- */
+
+.orb.thinking .whale {
+  animation-duration: 2.6s;
+}
+
+.orb.thinking .whale-dots {
+  opacity: 1;
+}
+
+.orb.thinking .whale-dots circle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: think 1.25s ease-in-out infinite;
+}
+
+.orb.thinking .whale-dots circle:nth-child(2) { animation-delay: 0.16s; }
+.orb.thinking .whale-dots circle:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes think {
+  0%, 100% { transform: translateY(0) scale(0.85); opacity: 0.35; }
+  50% { transform: translateY(-6px) scale(1); opacity: 1; }
+}
+
+.orb.thinking .whale-tail {
+  animation-duration: 1.6s;
+}
+
+/* ---------- 状态：在说（嘴开合 + 喷水） ---------- */
+
+.orb.speaking .whale-spout {
+  opacity: 1;
+  animation: spout 1.5s ease-out infinite;
+}
+
+@keyframes spout {
+  0% { transform: scaleY(0.35); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: scaleY(1.15); opacity: 0; }
+}
+
+.orb.speaking .whale-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: talk 340ms ease-in-out infinite;
+}
+
+@keyframes talk {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(2.1); }
+}
+
+.orb.speaking .whale-tail {
+  animation-duration: 1.1s;
+}
+
+/* ---------- 状态：出错（歪一下 + 常驻的皱眉表情） ---------- */
+
+.orb.error .whale {
+  animation: wobble 480ms ease-in-out 3;
+}
+
+/* The wobble is transient; the face has to stay different, or a screenshot taken
+   a second later looks identical to "idle" and the user cannot tell it failed. */
+.orb.error .whale-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scaleY(-1) translateY(-2px);
+}
+
+.orb.error .whale-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateY(1.5px) scaleY(0.86);
+}
+
+.orb.error .whale-tail {
+  animation: none;
+  transform: rotate(-14deg);
+}
+
+@keyframes wobble {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-5deg); }
+  75% { transform: rotate(5deg); }
+}
+
+/* ---------- 文案 ---------- */
 
 .status {
   margin: 0;
-  font-size: 0.78rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--brass);
+  font-size: 0.76rem;
+  letter-spacing: 0.1em;
+  font-weight: 800;
+  color: var(--brand);
+  background: #ffffff;
+  padding: 0.32rem 0.9rem;
+  border-radius: var(--radius-ctl);
+  box-shadow: 0 4px 14px rgba(77, 107, 254, 0.14);
 }
 
 .transcript,
 .reply {
   margin: 0;
   max-width: 22rem;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .transcript {
-  color: rgba(232, 242, 236, 0.55);
-  font-size: 0.9rem;
+  color: var(--ink-faint);
+  font-size: 0.88rem;
 }
 
 .reply {
-  color: var(--foam);
-  font-size: 1.05rem;
-  min-height: 3.2em;
+  color: var(--ink);
+  font-size: 1.02rem;
+  min-height: 3.1em;
+  white-space: pre-wrap;
 }
+
+/* ---------- 控制区 ---------- */
 
 .controls {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
-  animation: rise 1000ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: 140ms;
+  gap: 0.7rem;
+  animation: rise 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: 130ms;
 }
 
 .hold {
@@ -209,29 +413,28 @@ body {
   width: 100%;
   min-height: 3.6rem;
   border-radius: var(--radius-ctl);
-  background: linear-gradient(180deg, var(--brass-hot), var(--brass));
-  color: #1a1408;
+  background: linear-gradient(180deg, #6f89ff, var(--brand));
+  color: #fff;
   font-family: var(--font-ui);
-  font-weight: 600;
-  font-size: 1.05rem;
+  font-weight: 800;
+  font-size: 1.06rem;
   letter-spacing: 0.02em;
-  box-shadow:
-    0 10px 28px rgba(198, 161, 91, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  box-shadow: var(--shadow-btn);
   touch-action: none;
   user-select: none;
-  transition: transform 120ms ease, filter 120ms ease;
+  transition: transform 120ms ease, filter 120ms ease, box-shadow 120ms ease;
 }
 
 .hold:active,
 .hold[aria-pressed="true"] {
-  transform: scale(0.985);
-  filter: brightness(1.05);
+  transform: scale(0.975);
+  filter: brightness(1.06);
+  box-shadow: 0 6px 16px rgba(77, 107, 254, 0.4);
 }
 
 .hold:disabled {
   opacity: 0.55;
-  filter: grayscale(0.3);
+  filter: grayscale(0.25);
 }
 
 .text-form {
@@ -243,151 +446,187 @@ body {
 .text-form input,
 .settings input {
   width: 100%;
-  border: 1px solid rgba(232, 242, 236, 0.14);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--foam);
-  border-radius: 0.9rem;
-  padding: 0.85rem 0.95rem;
+  border: 2px solid var(--brand-soft);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 0.95rem;
+  padding: 0.8rem 0.95rem;
   font: inherit;
   outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .text-form input:focus,
 .settings input:focus {
-  border-color: rgba(198, 161, 91, 0.55);
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px rgba(77, 107, 254, 0.12);
+}
+
+.text-form input::placeholder,
+.settings input::placeholder {
+  color: var(--ink-faint);
 }
 
 .send {
   border: 0;
-  border-radius: 0.9rem;
-  padding: 0 1rem;
-  background: rgba(31, 107, 87, 0.9);
-  color: var(--foam);
+  border-radius: 0.95rem;
+  padding: 0 1.05rem;
+  background: var(--brand-deep);
+  color: #fff;
   font: inherit;
-  font-weight: 600;
+  font-weight: 800;
 }
 
-.approvals {
-  border-top: 1px solid rgba(232, 242, 236, 0.1);
-  padding-top: 0.75rem;
+/* ---------- 卡片区（待确认 / 日程 / 授权 / 记录） ---------- */
+
+.card {
+  background: var(--card);
+  border-radius: var(--radius-card);
+  padding: 0.85rem 0.95rem 1rem;
+  box-shadow: var(--shadow-soft);
 }
 
-.approvals h2 {
+.card h2 {
   margin: 0 0 0.6rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--mist);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: var(--brand);
 }
 
-.approvals ul {
+.card ul {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
+  gap: 0.6rem;
+}
+
+.card li {
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.93rem;
+  color: var(--ink);
+}
+
+.card li + li {
+  border-top: 1px dashed var(--brand-soft);
+  padding-top: 0.6rem;
+}
+
+.card li p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.approval-actions button {
+  flex: 1 1 auto;
+  border: 0;
+  border-radius: 0.7rem;
+  padding: 0.58rem 0.7rem;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.86rem;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.approval-actions button:active {
+  transform: scale(0.97);
+}
+
+.approval-actions .allow {
+  background: var(--brand);
+  color: #fff;
+}
+
+/* 记住授权是更重的选择，视觉上要弱于「允许一次」 */
+.approval-actions .allow-mild {
+  background: var(--brand-soft);
+  color: var(--brand-deep);
+}
+
+.approval-actions .deny {
+  background: #ffe8e6;
+  color: #b8443c;
 }
 
 .today-item {
   display: grid;
-  grid-template-columns: 3.2rem 1fr;
-  gap: 0.6rem;
+  grid-template-columns: 3.1rem 1fr;
+  gap: 0.55rem;
   align-items: baseline;
-  font-size: 0.95rem;
 }
 
 .today-item .when {
-  color: var(--brass);
+  color: var(--brand);
   font-variant-numeric: tabular-nums;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+/* ---------- 设置 ---------- */
+
+.settings {
+  margin-top: auto;
+  color: var(--ink-soft);
+  font-size: 0.87rem;
+}
+
+.settings summary {
+  cursor: pointer;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  font-size: 0.72rem;
+  color: var(--brand);
+  list-style: none;
+}
+
+.settings summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings summary::before {
+  content: "●";
+  margin-right: 0.4rem;
+  font-size: 0.5rem;
+  vertical-align: middle;
+}
+
+.settings label {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.7rem;
 }
 
 .feed-form {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 0.5rem;
-  margin-top: 0.75rem;
+  margin-top: 0.7rem;
 }
 
 .feed-form button {
   border: 0;
-  border-radius: 0.9rem;
+  border-radius: 0.95rem;
   padding: 0 0.9rem;
-  background: rgba(31, 107, 87, 0.9);
-  color: var(--foam);
+  background: var(--brand-deep);
+  color: #fff;
   font: inherit;
-  font-weight: 600;
-}
-
-.approvals li {
-  display: grid;
-  gap: 0.55rem;
-  padding: 0.75rem 0;
-  border-bottom: 1px solid rgba(232, 242, 236, 0.08);
-}
-
-.approvals p {
-  margin: 0;
-  font-size: 0.95rem;
-}
-
-.approval-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.approval-actions button {
-  flex: 1;
-  border: 0;
-  border-radius: 0.75rem;
-  padding: 0.65rem 0.75rem;
-  font: inherit;
-  font-weight: 600;
-}
-
-.approval-actions .allow {
-  background: rgba(61, 154, 116, 0.9);
-  color: #06140f;
-}
-
-/* Remembering a decision is the heavier choice, so it should not look like the
-   safe default: same family, less emphasis than "allow once". */
-.approval-actions .allow-mild {
-  background: rgba(61, 154, 116, 0.28);
-  color: var(--foam);
-}
-
-.approval-actions .deny {
-  background: rgba(196, 91, 74, 0.85);
-  color: #1a0907;
-}
-
-.settings {
-  margin-top: auto;
-  color: var(--mist);
-  font-size: 0.88rem;
-}
-
-.settings summary {
-  cursor: pointer;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-}
-
-.settings label {
-  display: grid;
-  gap: 0.35rem;
-  margin-top: 0.75rem;
+  font-weight: 800;
 }
 
 .health {
-  margin: 0.75rem 0 0;
-  font-size: 0.8rem;
-  color: rgba(232, 242, 236, 0.5);
+  margin: 0.7rem 0 0;
+  font-size: 0.79rem;
+  color: var(--ink-faint);
+  line-height: 1.5;
 }
 
 .health.ok {
@@ -409,45 +648,6 @@ body {
   border: 0;
 }
 
-@keyframes breathe {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 0.7;
-  }
-  50% {
-    transform: scale(1.04);
-    opacity: 1;
-  }
-}
-
-@keyframes pulse {
-  0% {
-    transform: scale(1);
-    opacity: 0.9;
-  }
-  100% {
-    transform: scale(1.18);
-    opacity: 0;
-  }
-}
-
-@keyframes spin-soft {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes speak-bob {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.05);
-  }
-}
-
 @keyframes rise {
   from {
     opacity: 0;
@@ -459,8 +659,25 @@ body {
   }
 }
 
+/* 尊重系统的减少动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  .whale,
+  .whale-tail,
+  .whale-eye,
+  .ripple,
+  .bubble,
+  .orb.thinking .whale-dots circle,
+  .orb.speaking .whale-mouth,
+  .orb.speaking .whale-spout {
+    animation: none !important;
+  }
+  .orb.speaking .whale-spout {
+    opacity: 0.7;
+  }
+}
+
 @media (min-width: 720px) {
   .shell {
-    padding-top: 2rem;
+    padding-top: 1.8rem;
   }
 }

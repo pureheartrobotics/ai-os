@@ -191,7 +191,7 @@ async function decideApproval(id, allow, scope = "once") {
     setMood("idle", "待命");
   } catch (err) {
     replyEl.textContent = `审批失败：${err.message || err}`;
-    setMood("idle", "出错");
+    setMood("error", "出错");
   } finally {
     setBusy(false);
   }
@@ -370,7 +370,7 @@ async function sendText(text) {
     await speak(data.reply);
   } catch (err) {
     replyEl.textContent = `失败：${err.message || err}`;
-    setMood("idle", "出错");
+    setMood("error", "出错");
   } finally {
     setBusy(false);
   }
@@ -532,7 +532,7 @@ async function stopRecordingAndSend() {
     await speak(data.reply);
   } catch (err) {
     replyEl.textContent = `失败：${err.message || err}`;
-    setMood("idle", "出错");
+    setMood("error", "出错");
   } finally {
     setBusy(false);
   }
