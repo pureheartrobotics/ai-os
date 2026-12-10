@@ -1,0 +1,184 @@
+/**
+ * The long-running server.
+ *
+ * What is worth pinning down: it serves the same routes as the preview server
+ * (so the API never diverges by deployment), it survives a failing scheduler
+ * tick, and it exits cleanly on SIGTERM instead of being killed.
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { once } from "node:events";
+import { after, test } from "node:test";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const APP = path.join(here, "..");
+const SERVER = path.join(APP, "server.mjs");
+
+const dir = await mkdtemp(path.join(tmpdir(), "charm-server-"));
+const PORT = 18801;
+
+after(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+async function waitForPort(port, ms = 15000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/health`);
+      if (res.ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  throw new Error(`port ${port} never became ready`);
+}
+
+function start(overrides = {}) {
+  return spawn(process.execPath, [SERVER], {
+    cwd: APP,
+    env: {
+      ...process.env,
+      CHARM_PGLITE_DIR: dir,
+      PORT: String(PORT),
+      HOST: "127.0.0.1",
+      CHARM_ACCESS_LOG: "0",
+      // Long interval: these tests must not depend on a tick happening.
+      CHARM_SCAN_INTERVAL_MS: "600000",
+      ...overrides,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+test("serves the shared route table and static assets", async (t) => {
+  const child = start();
+  t.after(() => child.kill("SIGKILL"));
+  await waitForPort(PORT);
+
+  // A handler route.
+  const me = await fetch(`http://127.0.0.1:${PORT}/v1/me`);
+  assert.equal(me.status, 200);
+  const body = await me.json();
+  assert.ok("usage" in body, "the identity route must include the daily quota");
+
+  // The new outbox route.
+  const announcements = await fetch(`http://127.0.0.1:${PORT}/v1/me/reminders/announcements`);
+  assert.equal(announcements.status, 200);
+  assert.ok(Array.isArray((await announcements.json()).announcements));
+
+  // A static asset, with the long cache the asset path uses.
+  const asset = await fetch(`http://127.0.0.1:${PORT}/mascot.webp`);
+  assert.equal(asset.status, 200);
+  assert.equal(asset.headers.get("content-type"), "image/webp");
+  assert.match(asset.headers.get("cache-control"), /max-age/);
+
+  // HTML must not be cached, or a client keeps an old shell after a deploy.
+  const page = await fetch(`http://127.0.0.1:${PORT}/`);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("cache-control"), "no-cache");
+});
+
+test("a raw request with a literal .. cannot escape the public directory", async (t) => {
+  const child = start();
+  t.after(() => child.kill("SIGKILL"));
+  await waitForPort(PORT);
+
+  // Two layers guard this, and the test asserts the outcome rather than which
+  // one fired:
+  //   - `new URL()` normalises ".." before the router ever sees the path, so this
+  //     arrives as "/package.json" and misses the static file;
+  //   - serveStatic also refuses a resolved path outside PUBLIC, in case a future
+  //     caller skips the URL step.
+  // Either way the answer may legitimately be the SPA shell (200) for a non-API
+  // path; what must never happen is the manifest or source coming back.
+  const { request } = await import("node:http");
+  for (const pathname of ["/../package.json", "/../../etc/passwd", "/server.mjs"]) {
+    const { status, body } = await new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: PORT, path: pathname, method: "GET" }, (res) => {
+        let text = "";
+        res.on("data", (c) => {
+          text += c;
+        });
+        res.on("end", () => resolve({ status: res.statusCode, body: text }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+    assert.ok(status < 500, `${pathname} must not error out`);
+    assert.ok(!body.includes("\"dependencies\""), `${pathname} must not serve the manifest`);
+    assert.ok(!body.includes("root:x:"), `${pathname} must not serve /etc/passwd`);
+    assert.ok(!body.includes("Long-running Charm service"), `${pathname} must not serve source`);
+  }
+});
+
+test("an unknown API path is JSON, never the HTML shell", async (t) => {
+  const child = start();
+  t.after(() => child.kill("SIGKILL"));
+  await waitForPort(PORT);
+
+  const res = await fetch(`http://127.0.0.1:${PORT}/v1/me/does-not-exist`);
+  assert.equal(res.status, 404);
+  const body = await res.json();
+  assert.equal(body.detail, "not found");
+});
+
+test("source files outside public are never served", async (t) => {
+  const child = start();
+  t.after(() => child.kill("SIGKILL"));
+  await waitForPort(PORT);
+
+  // Note on shape: fetch/URL normalise ".." away before the request is sent, so
+  // a traversal here arrives as a plain path and hits the static handler. The
+  // guard in serveStatic stays as defence in depth; what this test pins down is
+  // the outcome that matters — no file from the app root is ever returned.
+  for (const pathname of ["/package.json", "/../package.json", "/server.mjs"]) {
+    const res = await fetch(`http://127.0.0.1:${PORT}${pathname}`);
+    const text = await res.text();
+    assert.ok(
+      !text.includes("\"dependencies\""),
+      `${pathname} must not return the package manifest`
+    );
+    assert.ok(
+      !text.includes("Long-running Charm service"),
+      `${pathname} must not return server source`
+    );
+  }
+});
+
+test("SIGTERM stops the process cleanly", async (t) => {
+  const child = start();
+  t.after(() => child.kill("SIGKILL"));
+  await waitForPort(PORT);
+
+  let stdout = "";
+  child.stdout.on("data", (d) => {
+    stdout += d.toString();
+  });
+
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  const [code, signal] = await exited;
+
+  assert.equal(signal, null, "the process must exit itself, not be killed");
+  assert.equal(code, 0, "a clean shutdown exits 0");
+  assert.match(stdout, /shutting down/);
+});
+
+test("the scheduler can be turned off entirely", async (t) => {
+  const child = start({ CHARM_SCHEDULER: "0", PORT: String(PORT + 1) });
+  t.after(() => child.kill("SIGKILL"));
+
+  let stdout = "";
+  child.stdout.on("data", (d) => {
+    stdout += d.toString();
+  });
+  await waitForPort(PORT + 1);
+  assert.match(stdout, /scheduler disabled/);
+});

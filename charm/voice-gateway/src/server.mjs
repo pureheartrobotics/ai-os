@@ -802,8 +802,10 @@ if (!preflight.ok) {
   process.exit(1);
 }
 
-httpServer.listen(PORT, "0.0.0.0", () => {
-  log(`listening on ws://0.0.0.0:${PORT}/xiaozhi/v1/ (health: /health)`);
+const HOST = process.env.HOST || "0.0.0.0";
+
+httpServer.listen(PORT, HOST, () => {
+  log(`listening on ws://${HOST}:${PORT}/xiaozhi/v1/ (health: /health)`);
 });
 
 const shutdown = (signal) => {

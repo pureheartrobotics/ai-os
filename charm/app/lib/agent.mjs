@@ -71,9 +71,9 @@ const DEFAULT_MEMORY = `# Memory
 （Agent 会把你交代过的长期事项记在这里。）
 `;
 
-const CHAT_TIMEOUT_MS = 18_000;
-const ASR_TIMEOUT_MS = 20_000;
-const TTS_TIMEOUT_MS = 12_000;
+const CHAT_TIMEOUT_MS = Number(process.env.CHARM_CHAT_TIMEOUT_MS || 18_000);
+const ASR_TIMEOUT_MS = Number(process.env.CHARM_ASR_TIMEOUT_MS || 20_000);
+const TTS_TIMEOUT_MS = Number(process.env.CHARM_TTS_TIMEOUT_MS || 12_000);
 
 const SEARCH_HINTS =
   /(搜索|搜一下|查一下|查查|最新|新闻|天气|汇率|股价|官网|链接|网址|是谁|多少钱|search|latest|news|weather)/i;
@@ -499,6 +499,32 @@ export async function enqueueApprovals(
   return ids;
 }
 
+/**
+ * Ask the model, retrying once without tools if the tool path failed.
+ *
+ * Pulled out of `runTurn` so the policy is testable; a wrong retry rule is
+ * invisible in the happy path and only shows up as a timeout under load.
+ *
+ * The rule: retry only when tools were in play AND the failure was not a
+ * timeout. With search, a failure is often the search itself, so a plain retry
+ * usually succeeds. Without search there is nothing to drop, so a retry just
+ * repeats the same failing call. After a timeout a retry is actively harmful:
+ * ASR (20s) + chat (18s) + retry (18s) = 56s against the hosted 60s ceiling, so
+ * the second attempt is what pushes the whole turn into a 504.
+ */
+export async function chatWithOptionalRetry(
+  messages,
+  { useTools = false, request = (opts) => deepseekChat(messages, opts) } = {}
+) {
+  try {
+    return await request({ tools: useTools });
+  } catch (e) {
+    const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
+    if (timedOut || !useTools) throw e;
+    return request({ tools: false });
+  }
+}
+
 async function deepseekChat(messages, { tools = true, timeoutMs = CHAT_TIMEOUT_MS } = {}) {
   const body = {
     model: MODEL,
@@ -629,12 +655,7 @@ export async function runTurn(userKey, userText) {
     // get the model's own web search, because that is an automatic outbound
     // allowance that hostile text would like to redirect.
     const useTools = wantsWebTools(userText) && mayUseWebTools(taint);
-    try {
-      raw = await deepseekChat(messages, { tools: useTools });
-    } catch (e) {
-      // Search is the usual source of slow turns; retry the plain path once.
-      raw = await deepseekChat(messages, { tools: false });
-    }
+    raw = await chatWithOptionalRetry(messages, { useTools });
 
     const actions = parseActions(raw);
     const baseReply = stripActions(raw) || "好的。";

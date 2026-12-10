@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node local-preview.mjs",
+    "serve": "node server.mjs",
     "dev": "node --watch local-preview.mjs"
   },
   "engines": {

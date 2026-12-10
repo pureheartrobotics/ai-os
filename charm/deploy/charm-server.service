@@ -1,0 +1,57 @@
+[Unit]
+Description=Charm app server (long-running, owns the reminder scheduler)
+After=network-online.target postgresql.service
+Wants=network-online.target
+# Restart backoff belongs here, not in [Service]: systemd silently ignores these
+# keys there, which would leave an early crash loop unthrottled.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=charm
+Group=charm
+WorkingDirectory=/opt/charm/charm/app
+
+# Only the loopback address: Caddy is the one thing exposed to the internet.
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=CHARM_SCAN_INTERVAL_MS=30000
+Environment=CHARM_ACCESS_LOG=1
+EnvironmentFile=/etc/charm/charm.env
+
+ExecStart=/usr/bin/env node server.mjs
+
+Restart=always
+RestartSec=3
+
+# --- Sandboxing ---
+# The app writes nothing to disk: all state is in Postgres. So the filesystem can
+# be read-only, which turns "a bug wrote a file" into a crash instead of silent
+# state drift.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# 2 vCPU box: leave headroom for Postgres and the gateway.
+MemoryMax=1200M
+
+# Graceful shutdown: server.mjs traps SIGTERM and finishes in-flight requests.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=charm-server
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,190 @@
+/**
+ * Long-running Charm service.
+ *
+ * Why this exists (phase B in docs/deployment.md): the hosted deployment is a
+ * serverless function with three costs we cannot pay —
+ *
+ *   1. a 60 second ceiling per invocation, which a voice turn (ASR → model → TTS)
+ *      can hit on a long answer;
+ *   2. no background process, so reminders only fired if a voice gateway happened
+ *      to be polling;
+ *   3. one function per request, so there is nothing to hold cross-request state.
+ *
+ * This server runs the same `api/**` handlers through the same route table, so
+ * there is one implementation of the API. What it adds is simply: no duration
+ * limit, graceful shutdown, and a scheduler tick in the same process.
+ *
+ * Run: PORT=8787 node server.mjs
+ */
+import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { isApiPath, match } from "./src/routes.mjs";
+import { scanAndEnqueue } from "./lib/reminder-scan.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(__dirname, "public");
+const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || "0.0.0.0";
+const SHUTDOWN_GRACE_MS = Number(process.env.CHARM_SHUTDOWN_GRACE_MS || 10_000);
+
+/** Scheduler: off with CHARM_SCHEDULER=0, interval in ms otherwise. */
+const SCHEDULER_ENABLED = process.env.CHARM_SCHEDULER !== "0";
+const SCAN_INTERVAL_MS = Number(process.env.CHARM_SCAN_INTERVAL_MS || 30_000);
+const TZ_OFFSET_MINUTES = Number(process.env.CHARM_TZ_OFFSET_MINUTES || 480);
+const ACCESS_LOG = process.env.CHARM_ACCESS_LOG !== "0";
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+};
+
+function log(...args) {
+  console.log("[charm]", ...args);
+}
+
+async function serveStatic(req, res, pathname) {
+  let filePath = path.join(PUBLIC, pathname === "/" ? "index.html" : pathname);
+  // path.join normalises "..", but check anyway: a traversal that escapes PUBLIC
+  // would serve the source next to it.
+  if (!filePath.startsWith(PUBLIC + path.sep) && filePath !== PUBLIC) {
+    res.writeHead(403);
+    res.end("forbidden");
+    return;
+  }
+  try {
+    const info = await stat(filePath);
+    if (info.isDirectory()) filePath = path.join(filePath, "index.html");
+    const data = await readFile(filePath);
+    const ext = path.extname(filePath);
+    res.writeHead(200, {
+      "Content-Type": MIME[ext] || "application/octet-stream",
+      // The shell is a single small page; images are content-addressed by name
+      // and change rarely. Long cache on assets, no cache on HTML.
+      "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=604800",
+      "Content-Length": data.length,
+    });
+    res.end(data);
+  } catch {
+    if (isApiPath(pathname)) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "not found" }));
+      return;
+    }
+    try {
+      const data = await readFile(path.join(PUBLIC, "index.html"));
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-cache",
+      });
+      res.end(data);
+    } catch {
+      res.writeHead(404);
+      res.end("not found");
+    }
+  }
+}
+
+const server = createServer(async (req, res) => {
+  const started = Date.now();
+  try {
+    const url = new URL(req.url || "/", `http://${req.headers.host || "local"}`);
+    const handler = match(req.method || "GET", url.pathname);
+    if (handler) {
+      // Handlers parse req.url themselves, so keep the query string.
+      req.url = url.pathname + url.search;
+      await handler(req, res);
+    } else {
+      await serveStatic(req, res, url.pathname);
+    }
+  } catch (e) {
+    if (!res.headersSent) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+    }
+    res.end(JSON.stringify({ detail: String(e.message || e) }));
+  } finally {
+    if (ACCESS_LOG) {
+      // Method, path and status only: bodies and query strings can carry tokens.
+      log(req.method, (req.url || "").split("?")[0], res.statusCode, `${Date.now() - started}ms`);
+    }
+  }
+});
+
+/**
+ * One scheduler tick, with overlap protection.
+ *
+ * A slow tick (a big backlog) must not stack up behind a fast interval: that is
+ * how a scheduler turns one stuck query into a pile of concurrent ones.
+ */
+let scanning = false;
+async function tick() {
+  if (scanning) return;
+  scanning = true;
+  try {
+    const result = await scanAndEnqueue({ offsetMinutes: TZ_OFFSET_MINUTES, now: new Date() });
+    if (result.queued.length > 0) {
+      log("reminders queued", result.queued.length, "for", result.users, "user(s)");
+    }
+  } catch (e) {
+    // A failed tick must never take the server down; the next one retries.
+    log("scan failed:", e.message);
+  } finally {
+    scanning = false;
+  }
+}
+
+let schedulerTimer = null;
+function startScheduler() {
+  if (!SCHEDULER_ENABLED || SCAN_INTERVAL_MS <= 0) {
+    log("scheduler disabled");
+    return;
+  }
+  schedulerTimer = setInterval(tick, SCAN_INTERVAL_MS);
+  // Run once at boot so a restart catches up immediately instead of waiting a
+  // full interval.
+  tick();
+  log(`scheduler every ${SCAN_INTERVAL_MS}ms`);
+}
+
+/**
+ * Stop taking new work, let in-flight requests finish, then exit.
+ *
+ * `server.close` stops accepting connections but waits for keep-alive sockets to
+ * go idle; the explicit destroy pass is what stops a keep-alive client from
+ * holding shutdown hostage until the orchestrator SIGKILLs us.
+ */
+async function shutdown(signal) {
+  log(`received ${signal}, shutting down`);
+  if (schedulerTimer) clearInterval(schedulerTimer);
+  server.close();
+
+  const forceExit = setTimeout(() => {
+    log("grace period expired, closing remaining sockets");
+    server.closeAllConnections?.();
+  }, SHUTDOWN_GRACE_MS);
+  forceExit.unref?.();
+
+  server.on("close", () => {
+    clearTimeout(forceExit);
+    log("stopped");
+    process.exit(0);
+  });
+
+  // Nothing else should keep the loop alive.
+  server.closeIdleConnections?.();
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+
+server.listen(PORT, HOST, () => {
+  log(`listening on http://${HOST}:${PORT}`);
+  startScheduler();
+});

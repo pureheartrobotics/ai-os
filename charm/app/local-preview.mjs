@@ -1,27 +1,15 @@
 /**
  * Local preview server for Grok Build / npm start.
  * Not the publish entrypoint — Vercel serves public/ + api/.
+ *
+ * The route table lives in src/routes.mjs so this server and the long-running one
+ * cannot drift apart.
  */
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import health from "./api/health.js";
-import me from "./api/me/index.js";
-import chat from "./api/me/chat.js";
-import voice from "./api/me/voice.js";
-import memory from "./api/me/memory.js";
-import approvals from "./api/me/approvals/index.js";
-import approvalId from "./api/me/approvals/[id].js";
-import tts from "./api/me/tts.js";
-import calendar from "./api/me/calendar/index.js";
-import calendarFeed from "./api/me/calendar/feed.js";
-import mail from "./api/me/mail.js";
-import auditTrail from "./api/me/audit.js";
-import grants from "./api/me/grants.js";
-import internalVoice from "./api/internal/voice.js";
-import pair from "./api/pair/index.js";
-import devices from "./api/me/devices/index.js";
+import { isApiPath, match } from "./src/routes.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -38,86 +26,6 @@ const MIME = {
   ".ico": "image/x-icon",
 };
 
-function match(method, pathname) {
-  if (method === "GET" && (pathname === "/health" || pathname === "/api/health")) {
-    return health;
-  }
-  if (method === "GET" && (pathname === "/v1/me" || pathname === "/api/me")) {
-    return me;
-  }
-  if (method === "POST" && (pathname === "/v1/me/chat" || pathname === "/api/me/chat")) {
-    return chat;
-  }
-  if (method === "POST" && (pathname === "/v1/me/voice" || pathname === "/api/me/voice")) {
-    return voice;
-  }
-  if (method === "POST" && (pathname === "/v1/me/tts" || pathname === "/api/me/tts")) {
-    return tts;
-  }
-  if (
-    (method === "GET" || method === "PUT") &&
-    (pathname === "/v1/me/memory" || pathname === "/api/me/memory")
-  ) {
-    return memory;
-  }
-  if (
-    method === "GET" &&
-    (pathname === "/v1/me/approvals" || pathname === "/api/me/approvals")
-  ) {
-    return approvals;
-  }
-  const appr = pathname.match(/^\/(?:v1|api)\/me\/approvals\/([^/]+)$/);
-  if (method === "POST" && appr) {
-    return (req, res) => {
-      req.query = { ...(req.query || {}), id: decodeURIComponent(appr[1]) };
-      return approvalId(req, res);
-    };
-  }
-  if (
-    (method === "GET" || method === "POST") &&
-    (pathname === "/v1/me/calendar" || pathname === "/api/me/calendar")
-  ) {
-    return calendar;
-  }
-  if (
-    ["GET", "PUT", "POST", "DELETE"].includes(method) &&
-    (pathname === "/v1/me/calendar/feed" || pathname === "/api/me/calendar/feed")
-  ) {
-    return calendarFeed;
-  }
-  if (
-    ["GET", "DELETE"].includes(method) &&
-    (pathname === "/v1/me/mail" || pathname === "/api/me/mail")
-  ) {
-    return mail;
-  }
-  if (
-    method === "GET" &&
-    (pathname === "/v1/me/audit" || pathname === "/api/me/audit")
-  ) {
-    return auditTrail;
-  }
-  if (
-    ["GET", "POST", "DELETE"].includes(method) &&
-    (pathname === "/v1/me/grants" || pathname === "/api/me/grants")
-  ) {
-    return grants;
-  }
-  if (
-    ["GET", "POST", "DELETE"].includes(method) &&
-    (pathname === "/v1/me/devices" || pathname === "/api/me/devices")
-  ) {
-    return devices;
-  }
-  if (method === "POST" && (pathname === "/v1/pair" || pathname === "/api/pair")) {
-    return pair;
-  }
-  if (pathname === "/api/internal/voice") {
-    return internalVoice;
-  }
-  return null;
-}
-
 async function serveStatic(req, res, pathname) {
   let filePath = path.join(PUBLIC, pathname === "/" ? "index.html" : pathname);
   if (!filePath.startsWith(PUBLIC)) {
@@ -133,7 +41,7 @@ async function serveStatic(req, res, pathname) {
     res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
     res.end(data);
   } catch {
-    if (pathname.startsWith("/api/") || pathname.startsWith("/v1/")) {
+    if (isApiPath(pathname)) {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ detail: "not found" }));
       return;

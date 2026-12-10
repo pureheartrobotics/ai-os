@@ -35,9 +35,15 @@
 ## 开发者本机（可选）
 
 ```bash
-# 推荐：与发布目录相同的本地预览
+# 推荐：与发布目录相同的本地预览（单进程，无调度器）
 cd charm/app && npm start
 # 打开 http://127.0.0.1:8787/
+
+# 长驻形态：同一条路由，但带提醒调度器、无 60 秒上限、会优雅退出
+cd charm/app && npm run serve
+# 默认 0.0.0.0:8787；CHARM_SCHEDULER=0 可关掉调度器
+# 部署到服务器见 charm/deploy/README.md
+
 # 托管形态：public/ 静态页 + api/ 无服务器函数（见 vercel.json）
 
 # 或：Python API + charm/web 静态页
@@ -46,6 +52,8 @@ pip install -r requirements.txt
 export DEEPSEEK_API_KEY=sk-...
 uvicorn charm_agent.main:app --reload --port 8787
 ```
+
+两种 Node 形态共用 `charm/app/src/routes.mjs` 里的路由表，所以本地能打开的接口线上也一定在。
 
 ## 外部内容边界（防提示词注入）
 
@@ -419,3 +427,9 @@ CHARM_REMINDER_POLL_MS=30000   # 设为 0 关闭主动提醒
 | `CHARM_MAX_DAILY_TURNS` | 否 | 每用户每日对话上限，默认 400；每一轮都是一次付费模型调用 |
 | `CHARM_MAX_DAILY_WRITES` | 否 | 每用户每日写入上限，默认 400 |
 | `CHARM_PGLITE_DIR` | 否 | 本地数据库目录；测试用它隔离，避免动开发数据 |
+| `CHARM_SCHEDULER` | 否 | 常驻形态下设为 `0` 关闭提醒调度器 |
+| `CHARM_SCAN_INTERVAL_MS` | 否 | 调度器扫描间隔，默认 30000；设为 0 等同关闭 |
+| `CHARM_CHAT_TIMEOUT_MS` | 否 | 单次对话调用超时，默认 18000；常驻形态可放宽 |
+| `CHARM_ASR_TIMEOUT_MS` | 否 | 语音识别超时，默认 20000 |
+| `CHARM_TTS_TIMEOUT_MS` | 否 | 语音合成超时，默认 12000 |
+| `CHARM_SHUTDOWN_GRACE_MS` | 否 | 收到 SIGTERM 后等待在途请求的时间，默认 10000 |
