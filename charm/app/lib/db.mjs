@@ -110,8 +110,30 @@ create table if not exists charm_mail_owner (
   email text not null,
   created_at timestamptz not null default now()
 );
+create table if not exists charm_devices (
+  id text primary key,
+  user_key text not null,
+  name text not null default '',
+  token_hash text not null unique,
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz,
+  expires_at timestamptz,
+  revoked_at timestamptz
+);
+create index if not exists charm_devices_user on charm_devices (user_key, created_at desc);
+create table if not exists charm_pairing_codes (
+  code_hash text primary key,
+  user_key text not null,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create table if not exists charm_pairing_attempts (
+  ip_hash text primary key,
+  window_start timestamptz not null default now(),
+  attempts int not null default 0
+);
 `;
-
 /**
  * Additive migrations for databases created before a column existed.
  * Kept separate from SCHEMA so an existing table picks them up safely: every

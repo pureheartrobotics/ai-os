@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "./db.mjs";
+import { workspaceKey as workspaceKeyOf } from "./workspace.mjs";
 import { renderMemoryBlocks, selectMemory } from "./memory.mjs";
 import { addLocalEvent, calendarContext, parseWhen } from "./calendar-store.mjs";
 import {
@@ -93,12 +94,7 @@ export function healthPayload() {
 }
 
 export function workspaceKey(identity) {
-  const stage = identity.stage === "preview" ? "preview" : "prod";
-  const digest = createHash("sha256")
-    .update(String(identity.sub))
-    .digest("hex")
-    .slice(0, 32);
-  return `${stage}_${digest}`;
+  return workspaceKeyOf(identity);
 }
 
 /**

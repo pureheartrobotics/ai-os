@@ -67,14 +67,23 @@ npm run preflight    # 只检查，不启动
 
 ## 设备归属
 
-每个设备读自己的用户键：
+设备用**配对令牌**认自己的用户，不再靠环境变量映射：
 
 ```bash
-export CHARM_USER_KEY_aa_bb_cc_dd_ee_ff=prod_xxxxxxxx   # 位号取自 Device-Id，非字母数字换成 _
+# 网页「设置 › 配对新设备」拿到 8 位配对码，然后：
+curl -X POST https://charm.apps.grok.bot/v1/pair \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"F4XAE85Q","name":"M1 挂件"}'
+# → {"token":"…","user_key":"prod_…","device":{"id":"dev_…"}}
 ```
 
-找不到映射时回落到 `CHARM_DEFAULT_USER_KEY`；两者都没有就拒绝连接（`1011`）。
-用户键就是网页应用里 `workspaceKey()` 算出来的那个值，同一个账号两边共享记忆与待办。
+把返回的 `token` 烧进固件或配置，设备连网关时带 `Authorization: Bearer <token>`；
+网关把它转给应用的 `device_auth` 内部动作，换回 `user_key`。撤销在网页「设置」里点一下即可，立即生效。
+
+调试用的旧路径仍然可用：`CHARM_DEFAULT_USER_KEY` 给一块板子固定工作区，
+配合 `CHARM_DEVICE_TOKEN` 当共享口令——**只适合本地台面，不要上公网**。
+
+用户键就是网页应用里算出来的那个值，同一个账号两边共享记忆与待办。
 
 ## 网页应用侧需要设置
 

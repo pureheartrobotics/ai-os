@@ -18,6 +18,8 @@
     { "source": "/v1/me/mail", "destination": "/api/me/mail" },
     { "source": "/v1/me/audit", "destination": "/api/me/audit" },
     { "source": "/v1/me/grants", "destination": "/api/me/grants" },
+    { "source": "/v1/me/devices", "destination": "/api/me/devices" },
+    { "source": "/v1/pair", "destination": "/api/pair" },
     { "source": "/v1/me/approvals", "destination": "/api/me/approvals" },
     { "source": "/v1/me/approvals/:id", "destination": "/api/me/approvals/:id" }
   ]

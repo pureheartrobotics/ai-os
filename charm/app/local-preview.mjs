@@ -20,6 +20,8 @@ import mail from "./api/me/mail.js";
 import auditTrail from "./api/me/audit.js";
 import grants from "./api/me/grants.js";
 import internalVoice from "./api/internal/voice.js";
+import pair from "./api/pair/index.js";
+import devices from "./api/me/devices/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -100,6 +102,15 @@ function match(method, pathname) {
     (pathname === "/v1/me/grants" || pathname === "/api/me/grants")
   ) {
     return grants;
+  }
+  if (
+    ["GET", "POST", "DELETE"].includes(method) &&
+    (pathname === "/v1/me/devices" || pathname === "/api/me/devices")
+  ) {
+    return devices;
+  }
+  if (method === "POST" && (pathname === "/v1/pair" || pathname === "/api/pair")) {
+    return pair;
   }
   if (pathname === "/api/internal/voice") {
     return internalVoice;

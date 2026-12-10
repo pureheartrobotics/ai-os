@@ -1,5 +1,5 @@
-import { workspaceKey } from "../../lib/agent.mjs";
-import { requirePerson } from "../../lib/auth.mjs";
+
+import { requireCaller } from "../../lib/auth.mjs";
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
 import { listGrants, revoke } from "../../lib/grants.mjs";
 import * as audit from "../../lib/audit.mjs";
@@ -12,12 +12,12 @@ import * as audit from "../../lib/audit.mjs";
  * ever come from answering a concrete question about a concrete action.
  */
 export default async function handler(req, res) {
-  const auth = await requirePerson(req);
+  const auth = await requireCaller(req);
   if (!auth.ok) {
     sendJson(res, auth.status, auth.body);
     return;
   }
-  const userKey = workspaceKey(auth.identity);
+  const userKey = auth.userKey;
 
   try {
     if (req.method === "GET") {

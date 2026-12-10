@@ -61,11 +61,37 @@ async function charmApi(action, { method = "GET", query = {}, body } = {}) {
   return data;
 }
 
-/** Device -> Charm user. One device, one workspace, keyed by the signed-in user id. */
-function userKeyFor(deviceId) {
-  const mapped = process.env[`CHARM_USER_KEY_${deviceId.replace(/[^A-Za-z0-9]/g, "_")}`];
-  if (mapped) return mapped;
-  return process.env.CHARM_DEFAULT_USER_KEY || "";
+/** Device -> Charm user.
+ *
+ * The device's bearer token is the one it received at pairing; the app resolves
+ * it to a workspace and answers with the user key. The old
+ * `CHARM_USER_KEY_<device-id>` environment map is kept only as a single-device
+ * fallback for local development, because it cannot express per-device revoke.
+ */
+async function resolveDevice(authHeader) {
+  const match = /^Bearer\s+(.+)$/i.exec(String(authHeader || "").trim());
+  const token = match ? match[1].trim() : "";
+  if (!token) return null;
+  try {
+    const resolved = await charmApi("device_auth", {
+      method: "POST",
+      body: { token },
+    });
+    if (!resolved?.user_key) return null;
+    return {
+      userKey: resolved.user_key,
+      deviceId: resolved.device_id || "paired",
+      name: resolved.name || "",
+    };
+  } catch (e) {
+    log("device auth failed", e.message);
+    return null;
+  }
+}
+
+/** Local-only escape hatch: one fixed workspace for a bench device. */
+function fallbackUserKey() {
+  return (process.env.CHARM_DEFAULT_USER_KEY || "").trim();
 }
 
 function sendJson(ws, payload) {
@@ -323,22 +349,55 @@ const httpServer = createServer((req, res) => {
 
 const wss = new WebSocketServer({ server: httpServer, path: "/xiaozhi/v1/" });
 
-wss.on("connection", (ws, req) => {
+wss.on("connection", async (ws, req) => {
   const auth = req.headers.authorization || "";
-  const deviceId = String(req.headers["device-id"] || "unknown");
-  if (DEVICE_TOKEN && auth !== `Bearer ${DEVICE_TOKEN}`) {
-    log("rejected device", deviceId);
+  const deviceHeader = String(req.headers["device-id"] || "");
+
+  // Listeners are attached before any await. A device starts with `hello` the
+  // moment the socket opens, so anything awaiting identity resolution would drop
+  // the first frames — which is exactly the audio of a short first word.
+  let session = null;
+  const early = [];
+  let closedEarly = false;
+
+  const pump = (data, isBinary) => {
+    if (!session) {
+      early.push([data, isBinary]);
+      return;
+    }
+    onMessage(data, isBinary).catch((e) => log("message error", e.message));
+  };
+
+  ws.on("message", pump);
+  ws.on("error", (e) => log("socket error", e.message));
+  ws.on("close", () => {
+    closedEarly = true;
+    if (session) {
+      stopReminderLoop(session);
+      session.aec?.destroy();
+    }
+    log("closed", deviceIdForLog);
+  });
+
+  let deviceIdForLog = deviceHeader || "unknown";
+
+  const device = await resolveDevice(auth);
+  let userKey = device?.userKey || "";
+  let deviceId = device?.deviceId || deviceHeader || "unknown";
+  if (!userKey && DEVICE_TOKEN && auth === `Bearer ${DEVICE_TOKEN}`) {
+    // Legacy shared-secret mode, kept for bench setups only.
+    userKey = fallbackUserKey();
+    deviceId = deviceHeader || "bench";
+  }
+  deviceIdForLog = deviceId;
+  if (!userKey) {
+    log("rejected device", deviceHeader || "unknown");
     ws.close(1008, "unauthorized");
     return;
   }
-  const userKey = userKeyFor(deviceId);
-  if (!userKey) {
-    log("no user mapping for", deviceId);
-    ws.close(1011, "device not provisioned");
-    return;
-  }
+  if (closedEarly) return;
 
-  const session = {
+  session = {
     id: `sess_${Math.random().toString(36).slice(2, 10)}`,
     deviceId,
     userKey,
@@ -364,7 +423,13 @@ wss.on("connection", (ws, req) => {
 
   startReminderLoop(ws, session);
 
-  ws.on("message", async (data, isBinary) => {
+  // Replay whatever arrived while the token was being resolved, in order.
+  while (early.length) {
+    const [data, isBinary] = early.shift();
+    await onMessage(data, isBinary);
+  }
+
+  async function onMessage(data, isBinary) {
     try {
       if (isBinary) {
         if (!session.listening || !session.decoder) return;
@@ -456,14 +521,7 @@ wss.on("connection", (ws, req) => {
       log("message error", e.message);
       sendJson(ws, { session_id: session.id, type: "stt", text: "" });
     }
-  });
-
-  ws.on("close", () => {
-    stopReminderLoop(session);
-    session.aec?.destroy();
-    log("closed", deviceId);
-  });
-  ws.on("error", (e) => log("socket error", e.message));
+  }
 });
 
 /** How often the gateway checks for due reminders. */

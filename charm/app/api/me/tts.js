@@ -1,5 +1,5 @@
-import { MAX_TEXT_CHARS, speakText, takeWrite, workspaceKey } from "../../lib/agent.mjs";
-import { requirePerson } from "../../lib/auth.mjs";
+import { MAX_TEXT_CHARS, speakText, takeWrite } from "../../lib/agent.mjs";
+import { requireCaller } from "../../lib/auth.mjs";
 import { readJsonBody } from "../../lib/vercel.mjs";
 
 export default async function handler(req, res) {
@@ -8,7 +8,7 @@ export default async function handler(req, res) {
     res.end(JSON.stringify({ detail: "method not allowed" }));
     return;
   }
-  const auth = await requirePerson(req);
+  const auth = await requireCaller(req);
   if (!auth.ok) {
     res.writeHead(auth.status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(auth.body));
@@ -22,7 +22,7 @@ export default async function handler(req, res) {
       res.end(JSON.stringify({ detail: "没有可朗读的内容" }));
       return;
     }
-    if (!(await takeWrite(workspaceKey(auth.identity)))) {
+    if (!(await takeWrite(auth.userKey))) {
       res.writeHead(429, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ detail: "太快了，歇一下再试" }));
       return;

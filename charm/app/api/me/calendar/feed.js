@@ -1,5 +1,5 @@
-import { takeWrite, workspaceKey } from "../../../lib/agent.mjs";
-import { requirePerson } from "../../../lib/auth.mjs";
+import { takeWrite } from "../../../lib/agent.mjs";
+import { requireCaller } from "../../../lib/auth.mjs";
 import { readJsonBody, sendJson } from "../../../lib/vercel.mjs";
 import {
   getFeed,
@@ -13,12 +13,12 @@ import { validateFeedUrl } from "../../../lib/calendar.mjs";
  * echoing it would put it in browser history and logs.
  */
 export default async function handler(req, res) {
-  const auth = await requirePerson(req);
+  const auth = await requireCaller(req);
   if (!auth.ok) {
     sendJson(res, auth.status, auth.body);
     return;
   }
-  const userKey = workspaceKey(auth.identity);
+  const userKey = auth.userKey;
 
   try {
     if (req.method === "GET") {

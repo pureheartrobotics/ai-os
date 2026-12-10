@@ -1,5 +1,5 @@
-import { takeWrite, workspaceKey } from "../../../lib/agent.mjs";
-import { requirePerson } from "../../../lib/auth.mjs";
+import { takeWrite } from "../../../lib/agent.mjs";
+import { requireCaller } from "../../../lib/auth.mjs";
 import { readJsonBody, sendJson } from "../../../lib/vercel.mjs";
 import {
   addLocalEvent,
@@ -12,12 +12,12 @@ import {
 import { describeEvent } from "../../../lib/calendar.mjs";
 
 export default async function handler(req, res) {
-  const auth = await requirePerson(req);
+  const auth = await requireCaller(req);
   if (!auth.ok) {
     sendJson(res, auth.status, auth.body);
     return;
   }
-  const userKey = workspaceKey(auth.identity);
+  const userKey = auth.userKey;
   const url = new URL(req.url || "/", "http://local");
 
   try {

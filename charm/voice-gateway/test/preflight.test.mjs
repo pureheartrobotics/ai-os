@@ -40,12 +40,12 @@ test("a missing device token only warns", () => {
   assert.match(result.warnings.join(" "), /CHARM_DEVICE_TOKEN/);
 });
 
-test("no device mapping at all is fatal", () => {
+test("no bench key is a warning, because paired devices carry their own tokens", () => {
   const env = { ...GOOD };
   delete env.CHARM_DEFAULT_USER_KEY;
   const result = checkEnv(env);
-  assert.equal(result.ok, false);
-  assert.match(result.problems.join(" "), /设备归属/);
+  assert.equal(result.ok, true, "a paired device does not need a bench fallback");
+  assert.match(result.warnings.join(" "), /CHARM_DEFAULT_USER_KEY/);
 });
 
 test("per-device mappings are accepted and validated", () => {

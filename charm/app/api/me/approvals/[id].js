@@ -1,5 +1,5 @@
-import { resolveApproval, takeWrite, workspaceKey } from "../../../lib/agent.mjs";
-import { requirePerson } from "../../../lib/auth.mjs";
+import { resolveApproval, takeWrite } from "../../../lib/agent.mjs";
+import { requireCaller } from "../../../lib/auth.mjs";
 import { readJsonBody, sendJson } from "../../../lib/vercel.mjs";
 
 export default async function handler(req, res) {
@@ -7,12 +7,12 @@ export default async function handler(req, res) {
     sendJson(res, 405, { detail: "method not allowed" });
     return;
   }
-  const auth = await requirePerson(req);
+  const auth = await requireCaller(req);
   if (!auth.ok) {
     sendJson(res, auth.status, auth.body);
     return;
   }
-  const userKey = workspaceKey(auth.identity);
+  const userKey = auth.userKey;
   try {
     const approvalId =
       req.query?.id ||
