@@ -45,11 +45,7 @@ export function checkEnv(env = process.env) {
   }
 
   const deviceToken = String(env.CHARM_DEVICE_TOKEN || "").trim();
-  if (!deviceToken) {
-    warnings.push(
-      "未设置 CHARM_DEVICE_TOKEN：任何知道地址的设备都能连上来，公网部署务必设置"
-    );
-  } else if (deviceToken.length < 12) {
+  if (deviceToken && deviceToken.length < 12) {
     warnings.push("CHARM_DEVICE_TOKEN 太短，建议至少 12 位随机字符");
   }
 

@@ -29,6 +29,29 @@ export function createUplinkDecoder() {
   };
 }
 
+/** Encode PCM16 16 kHz into 60 ms Opus frames, the way a device sends it. */
+export function createUplinkEncoder() {
+  const samples = (SAMPLE_RATE_UP * FRAME_MS) / 1000; // 960
+  const encoder = new OpusScript(
+    SAMPLE_RATE_UP,
+    1,
+    OpusScript.Application.AUDIO,
+    samples
+  );
+  return {
+    *frames(pcm) {
+      const total = Math.floor(pcm.length / 2);
+      for (let offset = 0; offset < total; offset += samples) {
+        const slice = Buffer.alloc(samples * 2);
+        const available = Math.min(samples, total - offset) * 2;
+        pcm.copy(slice, 0, offset * 2, offset * 2 + available);
+        const packet = encoder.encode(slice, samples);
+        if (packet && packet.length) yield Buffer.from(packet);
+      }
+    },
+  };
+}
+
 /** Wrap PCM16 mono into a WAV container at the given rate. */
 export function pcmToWav(pcm, sampleRate = SAMPLE_RATE_UP) {
   const header = Buffer.alloc(44);
