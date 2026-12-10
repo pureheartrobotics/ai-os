@@ -41,6 +41,11 @@ const deviceList = $("deviceList");
 const ownerTokenInput = $("ownerTokenInput");
 const ownerTokenBtn = $("ownerTokenBtn");
 const ownerTokenLine = $("ownerTokenLine");
+const loginGate = $("loginGate");
+const gateToken = $("gateToken");
+const gateBtn = $("gateBtn");
+const gateLine = $("gateLine");
+const mainEl = document.querySelector("main.shell");
 const player = $("player");
 
 function apiBase() {
@@ -169,10 +174,15 @@ async function refreshViewer() {
     const res = await fetch(`${apiBase()}/v1/me`, { cache: "no-store" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      viewerLine.textContent = "需要登录 Cursor 后才能使用";
+      // Not signed in. Show a gate instead of a page that looks usable but
+      // rejects every action: on a self-hosted box the browser has no Cursor
+      // session, and the only token input used to be buried in settings.
+      showLoginGate();
+      viewerLine.textContent = "未登录";
       viewerLine.className = "health bad";
       return;
     }
+    hideLoginGate();
     const label = data.name || data.email || "已登录";
     const note = data.simulated ? "（本地模拟身份）" : "";
     viewerLine.textContent = `登录身份：${label}${note}`;
@@ -190,6 +200,60 @@ async function refreshViewer() {
   } catch (err) {
     viewerLine.textContent = `身份检查失败：${err.message || err}`;
     viewerLine.className = "health bad";
+  }
+}
+
+/**
+ * The login gate.
+ *
+ * Hides `main` rather than overlaying it: a voice button that always fails is
+ * worse than no voice button. On a self-hosted box there is no Cursor session, so
+ * this is the only way in.
+ */
+function showLoginGate() {
+  if (!loginGate) return;
+  mainEl?.classList.add("needs-login");
+  loginGate.hidden = false;
+  gateToken?.focus();
+}
+
+function hideLoginGate() {
+  if (!loginGate) return;
+  loginGate.hidden = true;
+  mainEl?.classList.remove("needs-login");
+}
+
+async function submitGateToken() {
+  const value = (gateToken?.value || "").trim();
+  if (!value || !gateBtn) return;
+  gateBtn.disabled = true;
+  gateLine.textContent = "验证中…";
+  gateLine.className = "health";
+  try {
+    // Verify before storing: an unchecked token would leave the gate closed with
+    // no explanation after a reload.
+    const res = await fetch(`${apiBase()}/v1/me`, {
+      headers: { Authorization: `Bearer ${value}` },
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error("令牌无效");
+    setOwnerToken(value);
+    if (gateToken) gateToken.value = "";
+    hideLoginGate();
+    // Re-run everything that was rejected while unauthenticated, so the page does
+    // not stay half-empty after a successful login.
+    await refreshViewer();
+    await Promise.all([
+      refreshApprovals(),
+      refreshToday(),
+      refreshDevices(),
+      refreshMail(),
+    ]);
+  } catch (err) {
+    gateLine.textContent = `登录失败：${err.message || err}`;
+    gateLine.className = "health bad";
+  } finally {
+    gateBtn.disabled = false;
   }
 }
 
@@ -948,6 +1012,13 @@ ownerTokenBtn?.addEventListener("click", async () => {
 });
 
 bindHold();
+
+// The gate is the only way in on a self-hosted box; wire it before the first
+// refreshViewer() so an unauthenticated visit lands on a usable form.
+gateBtn?.addEventListener("click", submitGateToken);
+gateToken?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitGateToken();
+});
 refreshHealth();
 refreshViewer();
 refreshApprovals();
