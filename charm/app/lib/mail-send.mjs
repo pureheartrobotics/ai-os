@@ -184,14 +184,23 @@ export async function sendMail(
     });
   }
 
-  const info = await transport.sendMail({
-    from: config.user,
-    to: checked.to.join(", "),
-    subject: checked.subject,
-    text: checked.body,
-    // No html, no attachments, no cc/bcc: every extra field is one more way for a
-    // draft to reach someone the user did not name.
-  });
+  // A transport failure must come back as a result, not an exception. By the time
+  // we get here the approval row is already marked "allowed", so throwing would
+  // consume the user's decision, skip the audit record, and return a bare 500 —
+  // leaving them unable to tell whether the mail went out.
+  let info;
+  try {
+    info = await transport.sendMail({
+      from: config.user,
+      to: checked.to.join(", "),
+      subject: checked.subject,
+      text: checked.body,
+      // No html, no attachments, no cc/bcc: every extra field is one more way for
+      // a draft to reach someone the user did not name.
+    });
+  } catch (e) {
+    return { ok: false, reason: `smtp:${String(e.message || e).slice(0, 120)}` };
+  }
 
   // Record it: the audit trail is what makes "what did it send" answerable later.
   await sql(

@@ -127,3 +127,33 @@ test("the owner token identity owns the mailbox even without an email", async ()
     true
   );
 });
+
+test("an SMTP failure comes back as a result, not an exception", async () => {
+  // By the time sendMail runs, the approval row is already marked "allowed".
+  // Throwing here would consume the user's decision, skip the audit record, and
+  // return a bare 500 — leaving them unable to tell whether the mail went out.
+  const { sendMail } = await import("../lib/mail-send.mjs");
+  const env = {
+    MAIL_IMAP_USER: "me@gmail.com",
+    MAIL_IMAP_PASSWORD: "pw",
+    MAIL_IMAP_HOST: "imap.gmail.com",
+    MAIL_SMTP_HOST: "smtp.gmail.com",
+    MAIL_SMTP_PORT: "465",
+    CHARM_MAIL_OWNER_EMAIL: "me@gmail.com",
+    MAIL_ALLOW_SEND: "1",
+  };
+  const transport = {
+    sendMail: async () => {
+      throw new Error("550 mailbox unavailable");
+    },
+  };
+
+  const result = await sendMail(
+    "prod_smtp_fail",
+    { to: "a@b.com", subject: "s", body: "b" },
+    { env, transportFactory: transport }
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /^smtp:/);
+  assert.match(result.reason, /550/);
+});
