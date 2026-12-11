@@ -13,7 +13,12 @@ import {
 import { readJsonBody, sendJson } from "../../lib/vercel.mjs";
 import { authenticateDevice } from "../../lib/devices.mjs";
 import { cancelReminder, completeReminder } from "../../lib/reminders.mjs";
-import { claimAnnouncementsForSpeech, scanAndEnqueue } from "../../lib/reminder-scan.mjs";
+import {
+  briefForAnnouncement,
+  claimAnnouncementsForSpeech,
+  readyBriefsSince,
+  scanAndEnqueue,
+} from "../../lib/reminder-scan.mjs";
 import { metricsSnapshot } from "../../lib/metrics.mjs";
 import * as audit from "../../lib/audit.mjs";
 import { listGrants, revoke } from "../../lib/grants.mjs";
@@ -181,6 +186,34 @@ export default async function handler(req, res) {
       if (action === "pending") {
         const userKey = requireUserKey(body.user_key);
         sendJson(res, 200, { pending: await listPendingApprovals(userKey) });
+        return;
+      }
+
+      if (action === "ready_briefs") {
+        // Enrichment for a device that has only a speaker: the reminder itself was
+        // already spoken, and this is the candidate list that finished later. The
+        // gateway tracks what it has already said, so this is a plain query, not a
+        // claim — losing a response only delays the detail, never repeats it.
+        const userKey = requireUserKey(body.user_key);
+        const sinceMs = Number(body.since_ms) > 0 ? Number(body.since_ms) : undefined;
+        sendJson(res, 200, {
+          briefs: await readyBriefsSince(userKey, sinceMs ? { sinceMs } : {}),
+        });
+        return;
+      }
+
+      if (action === "reminder_brief") {
+        // The gateway has already spoken the reminder and asks for its candidate
+        // list separately. Kept out of the claim call on purpose: the brief is a
+        // web lookup that can take tens of seconds, and the reminder must not
+        // wait for it — a late reminder is worse than a plain one.
+        const userKey = requireUserKey(body.user_key);
+        const announcementId = String(body.announcement_id || "");
+        if (!/^ann_[a-z0-9]{6,40}$/.test(announcementId)) {
+          sendJson(res, 400, { detail: "invalid announcement id" });
+          return;
+        }
+        sendJson(res, 200, await briefForAnnouncement(userKey, announcementId));
         return;
       }
 

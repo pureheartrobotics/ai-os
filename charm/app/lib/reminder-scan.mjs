@@ -191,7 +191,7 @@ export async function claimAnnouncementsForSpeech(
        limit $2
      )
      and delivered_at is null
-     returning id, reminder_id, text, due_at, repeat_label`,
+     returning id, reminder_id, text, due_at, repeat_label, brief, brief_status`,
     [userKey, limit]
   );
 
@@ -201,5 +201,59 @@ export async function claimAnnouncementsForSpeech(
     text: row.text,
     dueAt: row.due_at,
     repeatLabel: row.repeat_label || "",
+    // The brief is looked up in the background, so it is often still generating
+    // when the reminder is claimed. The caller speaks the reminder first and may
+    // poll `briefForAnnouncement` for the detail rather than waiting here.
+    brief: Array.isArray(row.brief) ? row.brief : [],
+    briefStatus: row.brief_status || "pending",
+  }));
+}
+
+/**
+ * The brief for one announcement, for a caller that already spoke the reminder.
+ *
+ * Scoped by user_key so an id alone cannot read another person's candidate list.
+ */
+export async function briefForAnnouncement(userKey, announcementId) {
+  const rows = await sql(
+    `select brief, brief_status from charm_reminder_outbox
+     where id = $1 and user_key = $2`,
+    [announcementId, userKey]
+  );
+  if (!rows.length) return { status: "missing", items: [] };
+  const row = rows[0];
+  return {
+    // "pending" means the lookup has not finished; "failed" means it will not.
+    status: row.brief_status || "pending",
+    items: Array.isArray(row.brief) ? row.brief : [],
+  };
+}
+
+/**
+ * Announcements whose brief became ready after the reminder was spoken.
+ *
+ * The gateway speaks the reminder the moment it fires, but the candidate list is
+ * a web lookup that finishes tens of seconds later. Without this, a device with a
+ * speaker would never mention the candidates at all — only the web shell would
+ * show them. The caller keeps its own record of what it has already said, because
+ * "spoken" is a property of the device, not of the row.
+ */
+export async function readyBriefsSince(userKey, { sinceMs = 10 * 60 * 1000, limit = 5 } = {}) {
+  const cutoff = new Date(Date.now() - sinceMs).toISOString();
+  const rows = await sql(
+    `select id, text, brief, brief_status
+     from charm_reminder_outbox
+     where user_key = $1
+       and created_at >= $2
+       and brief_status = 'ready'
+       and jsonb_array_length(coalesce(brief, '[]'::jsonb)) > 0
+     order by created_at asc
+     limit $3`,
+    [userKey, cutoff, limit]
+  );
+  return rows.map((row) => ({
+    announcementId: row.id,
+    text: row.text,
+    brief: Array.isArray(row.brief) ? row.brief : [],
   }));
 }
