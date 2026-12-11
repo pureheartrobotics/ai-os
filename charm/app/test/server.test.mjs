@@ -153,18 +153,25 @@ test("the page's own module imports all resolve", async (t) => {
   // app.js is ES modules loaded by the browser, so a wrong or forgotten import
   // path only shows up as a blank page. Fetching every import it declares turns
   // that into a failed test instead of something a person has to notice.
+  //
+  // 两种写法都要认：`/format.js`（绝对）和 `./format.js`（相对）。
+  // 改成相对是必须的——多人入口把页面挂在 `/u/alice/` 下，绝对路径会让浏览器去根
+  // 路径取默认租户的脚本。而只匹配绝对路径的测试在改动后会「一个 import 都没找到」，
+  // 表现为断言 `imports.length > 0` 失败，看起来像页面坏了。
   const app = await fetch(`http://127.0.0.1:${PORT}/app.js`);
   assert.equal(app.status, 200);
   const source = await app.text();
-  const imports = [...source.matchAll(/from\s+["'](\/[^"']+)["']/g)].map((m) => m[1]);
-  assert.ok(imports.length > 0, "app.js should import at least one module");
-  for (const spec of imports) {
-    const res = await fetch(`http://127.0.0.1:${PORT}${spec}`);
-    assert.equal(res.status, 200, `import ${spec} must resolve`);
+  const specs = [...source.matchAll(/from\s+["']([./][^"']*)["']/g)].map((m) => m[1]);
+  assert.ok(specs.length > 0, "app.js should import at least one module");
+  for (const raw of specs) {
+    // app.js 本身在根路径，`./x` 就是 `/x`。
+    const url = raw.startsWith("/") ? raw : `/${raw.replace(/^\.\//, "")}`;
+    const res = await fetch(`http://127.0.0.1:${PORT}${url}`);
+    assert.equal(res.status, 200, `import ${raw} must resolve (tried ${url})`);
     assert.match(
       res.headers.get("content-type") || "",
       /javascript/,
-      `import ${spec} must be served as JavaScript, not the HTML shell`
+      `import ${raw} must be served as JavaScript, not the HTML shell`
     );
   }
 });
