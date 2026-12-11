@@ -1,73 +1,59 @@
-# Charm M1 固件
+# Charm M1 固件（ES8311 + NS4150B + 锂电池打样版）
 
-ESP32-S3 挂件：按住侧键说话，云端回答，喇叭出声，小屏显示三态。
+ESP32-S3-N16R8 口袋挂件：按住侧键说话，云端回答，ES8311 + NS4150B 喇叭出声，ST7789 小屏显示图形化状态与电池电量。
 
-**已编译通过**（1.2 MB / 38%，`huge_app` 分区）。**未在真机上跑过**——没有板子。
+硬件 BOM、引脚分配与 PCB/声学打样要求统一见 [`charm/docs/m1-bom.md`](../../docs/m1-bom.md)。
 
 ## 为什么用 IP + 自签证书
 
 ```
-设备 → https://120.24.93.213   （不经过域名）
+设备 → wss://120.24.93.213/xiaozhi/v1/   （不经过域名）
 ```
 
-大陆地域的 80/443 绑域名需要 ICP 备案，未备案时阿里云在网络层拦掉带域名的请求
-（返回 `Non-compliance ICP Filing`）。但**备案拦的是域名，不是 IP**；TLS 校验的是
-**证书**，不是域名。所以把服务器那张自签证书嵌进固件当受信任根，设备就能直连 IP。
+大陆地域的 80/443 绑域名需要 ICP 备案，未备案时阿里云在网络层拦掉带域名的请求（返回 `Non-compliance ICP Filing`）。但**备案拦的是域名，不是 IP**；TLS 校验的是证书，不是域名。所以把服务器自签证书嵌进 `server_cert.h` 当受信任根，设备就能直连 IP。
 
-证书在 `server_cert.h`。服务器换证书时必须重新生成并重烧，否则设备连不上。
-
-代价：换机器或换证书就要重烧固件。备案下来后可以改回域名 + Let's Encrypt，
-那时证书会自动续期，不再需要重烧。
+备案通过切换 Let's Encrypt 后，可改成域名并去掉自签根证书。
 
 ## 文件
 
 | 文件 | 作用 |
 | --- | --- |
-| `config.h` | 引脚、WiFi、设备令牌。改硬件只改这里 |
-| `ws.h` | WebSocket 客户端 + TLS，自己实现以控制证书校验 |
+| `config.h` | 与 `docs/m1-bom.md` 一一对应的全部引脚、音频与服务器默认配置 |
+| `es8311.h` | 零外部依赖的 ES8311 I2C 驱动（16 kHz / 16-bit 全双工 I2S 从模式） |
+| `ws.h` | 最小 WebSocket + TLS 客户端（钉住自签 CA 证书） |
 | `server_cert.h` | 服务器证书（生成：`ssh ailc 'cat /etc/nginx/ssl/charm.crt'`） |
-| `m1.ino` | 主循环：按键、采集、编解码、屏幕 |
-| `build.sh` | 编译/烧录脚本 |
+| `m1.ino` | 主循环：按键防抖、全双工 I2S + Opus、NS4150B 防爆音控制、电量采集、图形屏、NVS 串口配网 |
+| `build.sh` | 编译 / 烧录脚本（通过编译标志传 TFT_eSPI 引脚，不改本机库文件） |
 
-## 编译
+## 编译与烧录
 
 ```bash
 # 依赖（一次性）
 arduino-cli core install esp32:esp32@3.1.1     # 4.x 换了 I2S API，这份代码用 3.x
 arduino-cli lib install esp32_opus TFT_eSPI
 
-./build.sh                    # 编译
-./build.sh --upload /dev/ttyACM0   # 烧录
+./build.sh                          # 仅编译验证
+./build.sh --upload /dev/ttyACM0    # 编译并经原生 USB-C 烧录
 ```
 
-TFT_eSPI 的引脚通过编译标志传入（见 `build.sh`），**不改库里的 `User_Setup.h`**：
-改库会让编译结果依赖那台机器的库状态，换台机器就复现不了。
+## 样机回来后的首次配网（免重编译）
 
-## 烧之前要改的
+板子插 USB-C 烧完固件后，用 115200 波特率打开串口，依次输入（自动写入 NVS 掉电不丢）：
 
-`config.h` 里三处：
-
-```c
-#define WIFI_SSID "YOUR_WIFI_SSID"
-#define WIFI_PASS "YOUR_WIFI_PASSWORD"
-#define DEVICE_TOKEN "PASTE_DEVICE_TOKEN_HERE"   // 网页「设置 › 配对新设备」生成
+```text
+wifi <你的WiFi名> <你的WiFi密码>
+token <网页「设置 › 配对新设备」生成的设备令牌>
 ```
 
-`DEVICE_TOKEN` 是**设备令牌**，不是网页登录用的 `CHARM_OWNER_TOKEN`。前者只有一次显示机会。
+其他串口命令：
 
-## 协议顺序（不能改）
+- `path /xiaozhi/<租户id>/v1/`：切换到其他租户的语音网关（默认 `/xiaozhi/v1/` 为默认租户）
+- `vol <0-100>`：实时调节 ES8311 音量并保存（默认 75）
+- `status`：查看 Wi-Fi、WS、ES8311、电池电压/百分比与充电状态
+- `reboot`：重启设备
 
-```
-hello → listen/start → 按 60 ms 节奏发 Opus 帧 → listen/stop
-```
+## 样机回来后只需微调的 3 项（均无需改板）
 
-两条容易踩的：
-
-- **必须按真实节奏发**。一秒钟的音频在 50 ms 内推完，服务端 VAD 会误判静音边界。
-- **`listen/stop` 必须在最后一帧之后**，否则句尾被切掉。
-
-## 已知未验证
-
-- 真机音频链路（麦克风增益、喇叭音量、AEC 残留）
-- 屏幕实际点亮的颜色与方向（`setRotation` 可能要调）
-- 功耗：按 BOM 文档峰值约 1.1 A，电脑 USB 口会掉压，要用 5V/1.5A 电源
+- **屏幕方向**：若装壳后画面倒置，改 `m1.ino` 里 `tft.setRotation(0..3)`。
+- **麦克风增益 / 喇叭音量**：分别改 `es8311.h` 里 `REG14`/`REG16` 和串口 `vol` 命令。
+- **低电关机阈值**：按实测电池放电曲线微调 `sampleBattery()` 里的 3.30 V–4.20 V 映射。
