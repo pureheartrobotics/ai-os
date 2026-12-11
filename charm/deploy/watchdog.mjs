@@ -24,7 +24,62 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const APP = path.join(HERE, "..", "app");
+
+/**
+ * 应用代码目录。
+ *
+ * 不能靠 import.meta.url 推算：脚本装到 /usr/local/bin 后，`HERE/../app` 会变成
+ * /usr/local/app，而真正的代码在 /opt/charm/charm/app。两种位置都要能跑，所以先看
+ * 环境变量，再依次试候选目录。
+ */
+const APP = (() => {
+  const explicit = (process.env.CHARM_APP_DIR || "").trim();
+  if (explicit) return explicit;
+  const candidates = [
+    path.join(HERE, "..", "app"),                    // 仓库内直接运行
+    "/opt/charm/charm/app",                          // 装到 /usr/local/bin 后的正规位置
+  ];
+  for (const c of candidates) {
+    if (existsSync(path.join(c, "lib", "mail-send.mjs"))) return c;
+  }
+  return candidates[0];
+})();
+
+/**
+ * 从 /etc/charm/charm.env 载入配置。
+ *
+ * cron 不继承登录 shell 的环境，所以跑起来的进程既没有 SMTP 凭据也没有所有者
+ * 令牌——sendMail 会以 send-disabled 直接返回，告警静默丢失。之前正是这样：
+ * 检查逻辑对，但一封也发不出去。
+ *
+ * 只补齐缺失的键：显式传进来的环境变量优先，测试才能覆盖它们。
+ */
+function loadEnvFile(file = "/etc/charm/charm.env") {
+  if (!existsSync(file)) return 0;
+  let loaded = 0;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    // 允许带引号的值，去掉成对的引号。
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (key && process.env[key] === undefined) {
+      process.env[key] = value;
+      loaded += 1;
+    }
+  }
+  return loaded;
+}
+
+const ENV_LOADED = loadEnvFile(process.env.CHARM_ENV_FILE || "/etc/charm/charm.env");
 
 const STATE_FILE = process.env.CHARM_WATCHDOG_STATE || "/var/backups/charm/watchdog.json";
 const BACKUP_DIR = process.env.CHARM_BACKUP_DIR || "/var/backups/charm";
@@ -64,7 +119,10 @@ function freeDiskPercent() {
 }
 
 function newestBackupAgeHours() {
-  if (!existsSync(BACKUP_DIR)) return null;
+  // 目录不存在就是「从未备份过」，必须当作最老，而不是「没法判断所以跳过」。
+  // 之前这里返回 null，调用方看到 null 就整项不检查——备份从没跑过的机器因此
+  // 永远不告警，而这正是最该告警的情况。
+  if (!existsSync(BACKUP_DIR)) return Infinity;
   const dumps = readdirSync(BACKUP_DIR).filter((f) => f.startsWith("charm-") && f.endsWith(".dump"));
   if (!dumps.length) return Infinity;
   let newest = 0;

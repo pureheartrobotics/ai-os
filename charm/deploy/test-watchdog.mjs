@@ -49,6 +49,8 @@ function runWatchdog(env) {
       env: {
         ...process.env,
         CHARM_WATCHDOG_DRY_RUN: "1",
+        // 别让测试机器上的真实配置混进来：断言的是检查逻辑，不是本机环境。
+        CHARM_ENV_FILE: path.join(dir, "no-such.env"),
         // 默认每个用例一个状态文件；需要「跨运行」的用例自己传 CHARM_WATCHDOG_STATE。
         CHARM_WATCHDOG_STATE: path.join(dir, `state-${process.hrtime.bigint()}.json`),
         CHARM_BACKUP_DIR: backups,
@@ -130,6 +132,26 @@ test("a stale backup alerts even when everything else is fine", async () => {
     });
     assert.equal(r.code, 1);
     assert.match(r.out, /backup: 最近备份 7[12]\./);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("a missing backup directory counts as never backed up", async () => {
+  // 之前的 bug：目录不存在时函数返回 null，调用方把它当作「这项没法判断」而跳过，
+  // 于是从没备份过的机器永远不告警——恰恰是最该告警的情况。
+  const a = await startProbe(18820, true);
+  const b = await startProbe(18821, true);
+  const missing = path.join(dir, "no-such-backup-dir");
+  try {
+    const r = await runWatchdog({
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18820/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18821/health",
+      CHARM_BACKUP_DIR: missing,
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /backup: 没有备份文件/);
   } finally {
     a.close();
     b.close();
