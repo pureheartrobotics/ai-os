@@ -434,5 +434,3 @@ CHARM_REMINDER_POLL_MS=30000   # 设为 0 关闭主动提醒
 | `CHARM_TTS_TIMEOUT_MS` | 否 | 语音合成超时，默认 12000 |
 | `CHARM_SHUTDOWN_GRACE_MS` | 否 | 收到 SIGTERM 后等待在途请求的时间，默认 10000 |
 | `CHARM_METRICS_INTERVAL_MS` | 否 | 指标日志间隔，默认 60000；设为 0 关闭（内部端点仍可用） |
-
-[故意坏的链接](docs/does-not-exist.md)
