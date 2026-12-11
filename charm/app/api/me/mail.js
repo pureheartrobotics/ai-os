@@ -10,7 +10,7 @@ import {
   releaseMailOwner,
   resolveImapHost,
 } from "../../lib/mail.mjs";
-import { sendConfig } from "../../lib/mail-send.mjs";
+import { listSent, sendConfig } from "../../lib/mail-send.mjs";
 
 /**
  * Mailbox status. Read-only by construction: GET returns a summary, DELETE drops
@@ -83,6 +83,10 @@ export default async function handler(req, res) {
               seen: m.seen,
             }))
           : [],
+        // What this installation has sent, newest first. Without it the page had
+        // no way to answer "did that go out?" — the record existed only in the
+        // database, so the user had to trust a spoken confirmation.
+        sent: await listSent(userKey, { limit: 10 }),
       });
       return;
     }

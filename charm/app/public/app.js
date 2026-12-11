@@ -35,6 +35,8 @@ const feedForm = $("feedForm");
 const feedUrl = $("feedUrl");
 const feedLine = $("feedLine");
 const mailLine = $("mailLine");
+const sentBox = $("sentBox");
+const sentList = $("sentList");
 const pairBtn = $("pairBtn");
 const pairLine = $("pairLine");
 const deviceList = $("deviceList");
@@ -856,12 +858,70 @@ async function refreshMail() {
       mailLine.className = "health bad";
       return;
     }
-    mailLine.textContent = `邮箱：${data.provider} · 未读 ${data.unread} 封；只读，不能发信`;
+    // Say what this installation can actually do. The old copy claimed "只读，
+    // 不能发信" even when sending was configured, so the user could not tell that
+    // asking for a mail to be sent would work.
+    const canSend = Boolean(data.capabilities?.send);
+    mailLine.textContent = `邮箱：${data.provider} · 未读 ${data.unread} 封${
+      canSend ? " · 可以发信（需你确认）" : " · 只读，不能发信"
+    }`;
     mailLine.className = "health ok";
+    renderSent(data.sent || []);
   } catch (err) {
     mailLine.textContent = `邮箱：状态读取失败（${err.message || err}）`;
     mailLine.className = "health bad";
   }
+}
+
+/**
+ * Recently sent mail.
+ *
+ * The record already existed in the database, but nothing on screen showed it, so
+ * "did that go out?" could only be answered by the assistant's own claim. This is
+ * the evidence, in the place the user would look for it.
+ */
+function renderSent(rows) {
+  if (!sentBox || !sentList) return;
+  sentList.innerHTML = "";
+  if (!rows.length) {
+    sentBox.hidden = true;
+    return;
+  }
+  sentBox.hidden = false;
+  for (const row of rows) {
+    const li = document.createElement("li");
+    li.className = "sent-item";
+
+    const when = document.createElement("span");
+    when.className = "sent-when";
+    when.textContent = shortSentTime(row.sent_at);
+
+    const what = document.createElement("span");
+    what.className = "sent-subject";
+    what.textContent = row.subject || "（无主题）";
+
+    const to = document.createElement("span");
+    to.className = "sent-to";
+    to.textContent = row.to_addresses || "";
+
+    li.append(when, what, to);
+    sentList.append(li);
+  }
+}
+
+/** Compact timestamp: same day shows the clock, older adds the date. */
+function shortSentTime(value) {
+  const when = new Date(value);
+  if (Number.isNaN(when.getTime())) return "";
+  const now = new Date();
+  const hm = `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
+  const sameDay =
+    when.getFullYear() === now.getFullYear() &&
+    when.getMonth() === now.getMonth() &&
+    when.getDate() === now.getDate();
+  if (sameDay) return hm;
+  const md = `${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
+  return `${md} ${hm}`;
 }
 
 /**

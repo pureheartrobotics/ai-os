@@ -51,6 +51,20 @@ function log(...args) {
   console.log("[charm]", ...args);
 }
 
+/**
+ * How long a static file may be reused without asking.
+ *
+ * Media is content-stable and can sit in the cache; code and markup must be
+ * revalidated, or a deploy silently does nothing for anyone who visited before.
+ */
+function cacheControlFor(ext) {
+  const media = new Set([".webp", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg", ".woff2"]);
+  if (media.has(ext)) return "public, max-age=604800";
+  // no-cache does not mean "do not store": it means "revalidate before use",
+  // which is what a 304 makes cheap.
+  return "no-cache";
+}
+
 async function serveStatic(req, res, pathname) {
   let filePath = path.join(PUBLIC, pathname === "/" ? "index.html" : pathname);
   // path.join normalises "..", but check anyway: a traversal that escapes PUBLIC
@@ -65,11 +79,26 @@ async function serveStatic(req, res, pathname) {
     if (info.isDirectory()) filePath = path.join(filePath, "index.html");
     const data = await readFile(filePath);
     const ext = path.extname(filePath);
+
+    // ETag from size + mtime: changes exactly when the file changes, and lets a
+    // revalidating client take a 304 instead of the whole body.
+    const etag = `"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`;
+    if (req.headers["if-none-match"] === etag) {
+      res.writeHead(304, { ETag: etag, "Cache-Control": cacheControlFor(ext) });
+      res.end();
+      return;
+    }
     res.writeHead(200, {
       "Content-Type": MIME[ext] || "application/octet-stream",
-      // The shell is a single small page; images are content-addressed by name
-      // and change rarely. Long cache on assets, no cache on HTML.
-      "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=604800",
+      // Caching by file type, not "everything that is not HTML".
+      //
+      // A week-long cache on app.js and styles.css meant a deploy was invisible:
+      // the browser kept running the old script and never asked again, so a fix
+      // that was live on the server looked broken to the person refreshing. Code
+      // and styles are revalidated on every load (cheap: a 304 on an unchanged
+      // file); only real media gets a long cache, and those are content-stable.
+      "Cache-Control": cacheControlFor(ext),
+      ...(etag ? { ETag: etag } : {}),
       "Content-Length": data.length,
     });
     res.end(data);

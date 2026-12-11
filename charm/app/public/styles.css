@@ -1244,3 +1244,39 @@ body {
   flex: 0 0 auto;
   font-size: 0.8rem;
 }
+
+/* 已发送列表：证明"信发出去了"的地方 */
+.sent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.sent-item {
+  display: grid;
+  grid-template-columns: 4.2rem 1fr;
+  gap: 0.1rem 0.5rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.sent-when {
+  grid-row: span 2;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.76rem;
+}
+
+.sent-subject {
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.sent-to {
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+  word-break: break-all;
+}
