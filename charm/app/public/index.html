@@ -197,6 +197,11 @@
         </form>
       </section>
 
+      <section id="sentBox" class="card" hidden>
+        <h2>已发送</h2>
+        <ul id="sentList" class="sent-list"></ul>
+      </section>
+
       <section id="approvals" class="card" hidden>
         <h2>待确认</h2>
         <ul id="approvalList"></ul>
@@ -239,10 +244,6 @@
         </form>
         <p id="feedLine" class="health">日历订阅：未设置</p>
         <p id="mailLine" class="health">邮箱：检查中…</p>
-        <div id="sentBox" class="sent-box" hidden>
-          <h3 class="sent-title">已发送</h3>
-          <ul id="sentList" class="sent-list"></ul>
-        </div>
         <div class="pairing">
           <button id="pairBtn" type="button" class="pair-btn">配对新设备</button>
           <p id="pairLine" class="health">设备令牌：还没有配对过设备。</p>
