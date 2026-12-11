@@ -114,7 +114,7 @@ export async function workspaceOwnsMail(userKey, env = process.env) {
 
 /** Terms that mean the user is asking about mail. */
 const MAIL_HINTS =
-  /(邮件|邮箱|收件箱|未读|来信|谁给我发|mail|inbox|email|unread)/i;
+  /(邮件|邮箱|收件箱|未读|来信|谁给我发|mail|inbox|email|unread|有人找我|谁找我|谁联系我|联系过我|看看信|有没有信|新消息|收信)/i;
 
 export function wantsMail(text) {
   return MAIL_HINTS.test(String(text || ""));
