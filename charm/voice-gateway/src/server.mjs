@@ -591,27 +591,42 @@ async function announceDueReminders(ws, session) {
     for (const reminder of due) {
       if (session.abortGen !== gen) break;
 
+      const isBriefing = reminder.kind === "briefing";
+
       // Record it before speaking: the user often answers while we are still
       // talking, and if this were set afterwards that answer would be lost.
       // Only the most recent one is kept — a stack of open questions is worse.
-      session.openReminder = {
-        id: reminder.id,
-        text: String(reminder.text || ""),
-        repeatLabel: reminder.repeatLabel || "",
-        at: Date.now(),
-      };
+      //
+      // 播报不登记：它没有 id（不是一条提醒），也不会有人对它说「做完了」。
+      // 登记进去会让下一句话被当成对播报的回答。
+      if (!isBriefing) {
+        session.openReminder = {
+          id: reminder.id,
+          text: String(reminder.text || ""),
+          repeatLabel: reminder.repeatLabel || "",
+          at: Date.now(),
+        };
+      }
 
       // speakChunks sends sentence_start itself; sending it here too would
       // duplicate the subtitle and synthesise the audio twice.
-      const line = `提醒你：${String(reminder.text || "").slice(0, 120)}`;
+      //
+      // 播报本身已经是一句完整的话（「早上好。今天有两个安排…」），再加「提醒你：」
+      // 会变成「提醒你：早上好」。两者共用发件箱，但说话的口气必须分开。
+      const line = isBriefing
+        ? String(reminder.text || "").slice(0, 300)
+        : `提醒你：${String(reminder.text || "").slice(0, 120)}`;
       await speakChunks(ws, session, [line]);
-      log("announced reminder", reminder.id);
+      log(isBriefing ? "spoke briefing" : "announced reminder", reminder.id || reminder.announcement_id);
     }
 
     // A single light invitation, not a question: at the moment it rings the
     // answer is almost always "还没".
+    //
+    // 播报之后不问：早上刚说完今天有什么，紧接着问「做完了吗」很突兀，而且用户
+    // 还没来得及做。只在真的有提醒到点时才问。
     const last = due[due.length - 1];
-    if (session.abortGen === gen && last) {
+    if (session.abortGen === gen && last && last.kind !== "briefing") {
       await speakChunks(ws, session, [followUpPrompt(last.text)]);
     }
   } finally {

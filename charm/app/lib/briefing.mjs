@@ -1,0 +1,370 @@
+/**
+ * 早晨播报：不用问就把今天的安排说出来。
+ *
+ * 提醒是「到点了叫你」，播报是「早上先告诉你今天有什么」。差别在于它由时间触发，
+ * 不由事件触发——没有这一层，助理永远是等人开口的。
+ *
+ * 三个决定，都是为了「每天都真的会到」：
+ *
+ *   1. **不调用模型。** 播报的可靠性比措辞的新鲜感重要。一次超时、一次额度用尽都会
+ *      让今天没有播报，而用户看到的只是「今天它没说话」。模板由日程、提醒、未读
+ *      邮件这些确定性数据拼出来，不会失败、不花钱、没有延迟。
+ *   2. **一人一天一条。** 由 `charm_briefings` 的主键保证：插入成功才排队，插入冲突
+ *      就说明今天已经发过了。调度器每 30 秒跑一次，靠的是这个原子插入而不是先读后写。
+ *   3. **迟到自己会补。** 服务器 07:30 可能正关机或重启，所以在配置时间之后的一段时间
+ *      内仍会补发；超过就不发——中午十二点说「早上好，今天有两件事」很奇怪。
+ */
+import { sql } from "./db.mjs";
+import { localDateString, localTimeString } from "./calendar.mjs";
+import { eventsForDay } from "./calendar-store.mjs";
+import { listUpcomingReminders } from "./reminders.mjs";
+import { mailConfig, cachedSummary } from "./mail.mjs";
+import { neutralizeField } from "./untrusted.mjs";
+
+/** 默认播报时间，用户本地时区。 */
+export const DEFAULT_BRIEFING_TIME = "07:30";
+/**
+ * 最晚补发到配置时间之后多久。
+ *
+ * 四个小时：足够覆盖一次重启、一次半夜部署、一次睡过头，又不至于让「早上好」
+ * 出现在下午。超过就放弃今天，明天照常。
+ */
+export const CATCH_UP_MS = 4 * 60 * 60 * 1000;
+/** 播报记录保留天数，过期清掉，表不该变成日志。 */
+const KEEP_DAYS = 60;
+
+/** 解析 "HH:MM"，非法值退回默认，而不是让整个功能消失。 */
+export function parseBriefingTime(raw, fallback = DEFAULT_BRIEFING_TIME) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(raw || "").trim());
+  if (!m) {
+    const [fh, fm] = fallback.split(":").map(Number);
+    return { hour: fh, minute: fm, text: fallback };
+  }
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  if (hour > 23 || minute > 59) {
+    const [fh, fm] = fallback.split(":").map(Number);
+    return { hour: fh, minute: fm, text: fallback };
+  }
+  return { hour, minute, text: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
+}
+
+/**
+ * 现在是否该播报了。
+ *
+ * 纯函数，时间与配置都可注入——这条判断是本模块唯一容易错的地方（时区、跨天、
+ * 补发窗口），必须在测试里能不依赖真实时钟地推演。
+ *
+ * @returns {{ due: boolean, day: string, reason: string }}
+ */
+export function briefingDue({
+  now = new Date(),
+  offsetMinutes = 480,
+  at = DEFAULT_BRIEFING_TIME,
+  catchUpMs = CATCH_UP_MS,
+} = {}) {
+  const { hour, minute } = parseBriefingTime(at);
+  const shifted = new Date(now.getTime() + offsetMinutes * 60_000);
+  const nowMinutes = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
+  const target = hour * 60 + minute;
+  const day = localDateString(now.toISOString(), offsetMinutes);
+
+  if (nowMinutes < target) return { due: false, day, reason: "too-early" };
+  const lateMs = (nowMinutes - target) * 60_000;
+  if (lateMs > catchUpMs) return { due: false, day, reason: "too-late" };
+  return { due: true, day, reason: "due" };
+}
+
+/** 认领今天的播报名额。返回 true 表示这一轮该发，false 表示今天已经发过了。 */
+export async function claimBriefing(userKey, day) {
+  // 用 `on conflict do nothing` 而不是「先查后插」：调度器每 30 秒问一次，一天里
+  // 会有几十次调用。先查后插是典型的竞态，两次调用可能都查到「没发过」然后都发。
+  //
+  // 表上的主键 (user_key, day) 是第二道防线：即使这段代码将来被写错，重复插入也
+  // 会失败而不是悄悄发两条。测试里两种保护都验过。
+  const rows = await sql(
+    `insert into charm_briefings (user_key, day) values ($1, $2::date)
+     on conflict (user_key, day) do nothing
+     returning user_key`,
+    [userKey, day]
+  );
+  return rows.length > 0;
+}
+
+/** 放弃名额：拼不出内容时不占位，否则今天永远不会再试。 */
+export async function releaseBriefing(userKey, day) {
+  await sql(`delete from charm_briefings where user_key = $1 and day = $2::date`, [userKey, day]);
+}
+
+/** 时刻的简短口语形式：「9点」「9点半」「下午3点」。 */
+export function spokenTime(iso, offsetMinutes = 480) {
+  const hhmm = localTimeString(iso, offsetMinutes);
+  if (!hhmm) return "";
+  const [h, m] = hhmm.split(":").map(Number);
+  const period = h < 6 ? "凌晨" : h < 12 ? "上午" : h < 13 ? "中午" : h < 18 ? "下午" : "晚上";
+  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  // 「上午9点」里的上午在中文口语里常省掉，但下午/晚上必须说，否则会歧义。
+  const prefix = period === "上午" ? "" : period;
+  if (m === 0) return `${prefix}${hour12}点`;
+  if (m === 30) return `${prefix}${hour12}点半`;
+  return `${prefix}${hour12}点${m}分`;
+}
+
+/**
+ * 拼出播报正文。
+ *
+ * 纯函数：传入已经取好的数据，返回一句话。这样「空的日子怎么说」「三条日程怎么
+ * 排序」都能在测试里断言，而不是靠某天早上碰巧看到。
+ */
+export function composeBriefing({
+  events = [],
+  reminders = [],
+  unread = null,
+  offsetMinutes = 480,
+  maxItems = 5,
+  greeting = "",
+} = {}) {
+  const parts = [];
+
+  // 标题和地点来自别人的日历邀请，提醒文字来自用户自己的话。两者都会被念出来，
+  // 所以都过一遍 neutralizeField：它会把 `[[` 打断、压掉换行。念一句「方括号方括号
+  // ACTION 冒号」既难听，也说明这段文字本来就不该原样进 TTS。
+  const clean = (value, max) => neutralizeField(value, { maxLength: max });
+
+  const timed = events.filter((e) => !e.allDay).slice(0, maxItems);
+  const allDay = events.filter((e) => e.allDay).slice(0, maxItems);
+
+  if (timed.length) {
+    const spoken = timed.map((e) => {
+      const when = spokenTime(e.occurrenceStart || e.start, offsetMinutes);
+      const where = e.location ? `在${clean(e.location, 40)}` : "";
+      const title = clean(e.summary, 60);
+      return `${when ? `${when} ` : ""}${title}${where}`;
+    });
+    parts.push(`今天有${timed.length}个安排：${spoken.join("；")}。`);
+  }
+  if (allDay.length) {
+    const names = allDay.map((e) => clean(e.summary, 40)).join("、");
+    parts.push(`另外全天：${names}。`);
+  }
+  if (!timed.length && !allDay.length) {
+    // 说「没有安排」而不是什么都不说：用户问的正是这件事，沉默不是答案。
+    parts.push("今天没有日程安排。");
+  }
+
+  const upcoming = reminders.slice(0, 3);
+  if (upcoming.length) {
+    const names = upcoming.map((r) => clean(r.text, 40)).join("；");
+    parts.push(`还有${upcoming.length}条待办提醒：${names}。`);
+  }
+
+  if (typeof unread === "number" && unread > 0) {
+    parts.push(`邮箱有${unread}封未读。`);
+  }
+
+  return `${greeting}${parts.join("")}`.trim();
+}
+
+/** 早上好 / 上午好 / 你好——按现在的钟点，而不是固定一句「早上好」。 */
+export function greetingFor(now = new Date(), offsetMinutes = 480) {
+  const shifted = new Date(now.getTime() + offsetMinutes * 60_000);
+  const h = shifted.getUTCHours();
+  if (h < 9) return "早上好。";
+  if (h < 12) return "上午好。";
+  return "你好。";
+}
+
+/**
+ * 收集这一天的素材。
+ *
+ * 每一项都独立兜底：日程拿不到不该让播报消失，邮件连不上不该让日程也丢掉。
+ * 播报是「有总比没有好」的东西，任何一项失败都只让它少说一句。
+ */
+export async function gatherBriefing(userKey, { now = new Date() } = {}) {
+  let events = [];
+  try {
+    const data = await eventsForDay(userKey, { date: now, days: 1 });
+    events = data.events || [];
+  } catch {
+    events = [];
+  }
+
+  let reminders = [];
+  try {
+    reminders = await listUpcomingReminders(userKey, { now, days: 1, limit: 5 });
+  } catch {
+    reminders = [];
+  }
+
+  let unread = null;
+  try {
+    const config = mailConfig();
+    if (config.configured) {
+      const summary = await cachedSummary(config);
+      if (summary?.ok) unread = summary.unread;
+    }
+  } catch {
+    unread = null;
+  }
+
+  return { events, reminders, unread };
+}
+
+/**
+ * 该给谁播报。
+ *
+ * 自建部署是单人的，但托管形态可能有多个 workspace，所以不能写死。取并集：
+ *
+ *   - 有 owner token 时算上这个 owner —— 它可能还没写过任何东西，但人就在这儿；
+ *   - 任何在 `charm_profile` 里留下过记录的人 —— 用过这个产品的人才值得早上被打扰。
+ *
+ * 刻意不取「所有 user_key」：设备、审批、审计里都有 user_key，把那些也算进来会让
+ * 从没说过话的 workspace 收到播报。
+ */
+export async function briefingUsers({ limit = 200 } = {}) {
+  const keys = new Set();
+  try {
+    const { ownerTokenConfigured, ownerWorkspaceKey } = await import("./owner.mjs");
+    if (ownerTokenConfigured()) keys.add(ownerWorkspaceKey());
+  } catch {
+    /* 托管形态没有 owner 模块，忽略 */
+  }
+  try {
+    const rows = await sql(`select distinct user_key from charm_profile limit $1`, [limit]);
+    for (const row of rows) if (row.user_key) keys.add(row.user_key);
+  } catch {
+    /* 表还没建好时按空处理，下一轮再来 */
+  }
+  return [...keys].slice(0, limit);
+}
+
+/**
+ * 一轮播报：只在这台机器确实到点时，才去查有哪些人。
+ *
+ * 调度器每 30 秒跑一次，而播报一天只有一次。把「现在到点了吗」放在最前面，这个
+ * 判断是纯计算，不碰数据库；不然一天里每 30 秒都要查一遍用户表，纯属浪费。
+ */
+export async function runBriefings({
+  now = new Date(),
+  offsetMinutes = Number(process.env.CHARM_TZ_OFFSET_MINUTES || 480),
+  at = process.env.CHARM_BRIEFING_TIME || DEFAULT_BRIEFING_TIME,
+  enabled = process.env.CHARM_BRIEFING !== "0",
+  enqueue,
+} = {}) {
+  if (!enabled) return { due: false, sent: [] };
+  const due = briefingDue({ now, offsetMinutes, at });
+  // 补发窗口内每一轮都值得看一次：可能第一个人已经发过了，而第二个人是刚注册的。
+  if (!due.due) return { due: false, sent: [] };
+
+  const users = await briefingUsers();
+  const sent = [];
+  for (const userKey of users) {
+    const result = await maybeSendBriefing({
+      userKey,
+      now,
+      offsetMinutes,
+      at,
+      enabled,
+      enqueue,
+    }).catch((e) => ({ sent: false, reason: `error:${String(e.message || e).slice(0, 60)}` }));
+    if (result.sent) sent.push({ userKey, text: result.text });
+  }
+  return { due: true, sent };
+}
+
+/**
+ * 到点就排一条播报。
+ *
+ * 返回 `{ sent, reason, text? }`，调用方只用来打日志。
+ *
+ * 播报**同时**走两条通道：发件箱（网页和设备在线时念出来）和邮件（离线也能收到）。
+ * 只进发件箱的话，早上七点半没人开着网页，这条播报就会在四小时后无声过期——那不算
+ * 主动播报，只是「打开页面时顺便看到」。邮件是这里唯一能真正送到人手上的通道。
+ */
+export async function maybeSendBriefing({
+  userKey,
+  now = new Date(),
+  offsetMinutes = Number(process.env.CHARM_TZ_OFFSET_MINUTES || 480),
+  at = process.env.CHARM_BRIEFING_TIME || DEFAULT_BRIEFING_TIME,
+  enabled = process.env.CHARM_BRIEFING !== "0",
+  email = process.env.CHARM_BRIEFING_EMAIL !== "0",
+  enqueue,
+  sendEmail = sendBriefingEmail,
+} = {}) {
+  if (!enabled) return { sent: false, reason: "disabled" };
+  if (!userKey) return { sent: false, reason: "no-user" };
+  if (typeof enqueue !== "function") return { sent: false, reason: "no-enqueue" };
+
+  const due = briefingDue({ now, offsetMinutes, at });
+  if (!due.due) return { sent: false, reason: due.reason };
+
+  // 先占名额再干活：两个调度 tick 同时到这里时，只有一个能插入成功。反过来
+  // （先拼内容后占位）会让两条播报同时排队。
+  const claimed = await claimBriefing(userKey, due.day);
+  if (!claimed) return { sent: false, reason: "already-sent" };
+
+  let text;
+  try {
+    const data = await gatherBriefing(userKey, { now });
+    text = composeBriefing({
+      ...data,
+      offsetMinutes,
+      greeting: greetingFor(now, offsetMinutes),
+    });
+  } catch (e) {
+    // 拼不出来就退回名额，让下一轮再试——今天还没过完，不该因为一次数据库抖动
+    // 就整天没有播报。
+    await releaseBriefing(userKey, due.day).catch(() => {});
+    return { sent: false, reason: `compose-failed:${String(e.message || e).slice(0, 60)}` };
+  }
+
+  if (!text) {
+    await releaseBriefing(userKey, due.day).catch(() => {});
+    return { sent: false, reason: "empty" };
+  }
+
+  try {
+    await enqueue(userKey, text);
+  } catch (e) {
+    await releaseBriefing(userKey, due.day).catch(() => {});
+    return { sent: false, reason: `enqueue-failed:${String(e.message || e).slice(0, 60)}` };
+  }
+
+  // 邮件发不出去不算失败：发件箱里那条还在，网页一打开就能看到。所以这里只记录，
+  // 不回滚名额——否则会为了一封邮件的临时故障把已经排好的播报撤掉。
+  let mailed = false;
+  if (email) {
+    mailed = await sendEmail(userKey, text, { now }).catch(() => false);
+  }
+
+  // 顺手清理过期记录。便宜，且让这张表只是「今天发过没有」而不是日志。
+  const cutoff = new Date(now.getTime() - KEEP_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  await sql(`delete from charm_briefings where created_at < $1`, [cutoff]).catch(() => {});
+
+  return { sent: true, reason: "sent", text, mailed };
+}
+
+/**
+ * 把播报寄到邮箱。
+ *
+ * 这是「主动」和「被动」的分界：发件箱要有人在看才会说话，邮件不用。
+ *
+ * 标题带日期，因为收件箱里一叠「早上好」是无法区分的。发送走的是与提醒告警同一条
+ * SMTP 通道，所以不需要额外配置——`MAIL_ALLOW_SEND=1` 时就能用。
+ */
+export async function sendBriefingEmail(userKey, text, { now = new Date() } = {}) {
+  const { sendConfig, sendMail } = await import("./mail-send.mjs");
+  const config = sendConfig();
+  if (!config.configured) return false;
+
+  const [y, m, d] = localDateString(now.toISOString(), 480).split("-");
+  const subject = `${Number(m)}月${Number(d)}日 早上好`;
+  const result = await sendMail(userKey, {
+    // 发给配置里那个人。播报是给「这台机器的主人」的，不是给请求者的——
+    // 而两者在自建部署里本来就是同一个人。
+    to: config.ownerEmail || config.user,
+    subject,
+    body: text,
+  });
+  return Boolean(result && result.ok);
+}

@@ -129,6 +129,25 @@ jobs:
         with:
           node-version: "20"
 
+      # 改了 app.js 却没换 index.html 里的 ?v=，代理或浏览器可能留着旧脚本，用户跑
+      # 的是旧代码——而这看起来和「改的没生效」一模一样，排查会往完全错误的方向走。
+      # 只有 PR 里能判断「改了什么」，所以 push 到 main 时跳过。
+      - name: Asset change bumps its version
+        if: github.event_name == 'pull_request'
+        run: |
+          set -e
+          git fetch --no-tags origin "${{ github.base_ref }}" >/dev/null 2>&1 || true
+          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          if ! echo "$changed" | grep -qx 'charm/app/public/app.js'; then
+            echo "app.js 未改动，跳过"
+            exit 0
+          fi
+          if ! echo "$changed" | grep -qx 'charm/app/public/index.html'; then
+            echo "::error file=charm/app/public/index.html::改了 app.js 但没动这里的 ?v=，老客户端可能一直跑旧脚本"
+            exit 1
+          fi
+          echo "版本号已随 app.js 一并更新"
+
       # 所有 .mjs 至少要能被解析。曾经在模板字符串里写了 ``` 导致整个模块语法错误，
       # 单元测试全挂才被发现——这一步能在更早的地方报出来。
       - name: Parse every module

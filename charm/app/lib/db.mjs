@@ -152,10 +152,22 @@ create table if not exists charm_reminder_outbox (
   created_at timestamptz not null default now(),
   delivered_at timestamptz,
   brief jsonb,
-  brief_status text
+  brief_status text,
+  -- 'reminder' speaks as "提醒你：…", 'briefing' speaks as itself. Without this
+  -- the morning briefing would be announced as if a reminder had come due.
+  kind text not null default 'reminder'
 );
 create index if not exists charm_reminder_outbox_user
   on charm_reminder_outbox (user_key, created_at desc);
+-- One morning briefing per person per day. The primary key is what makes
+-- "already sent today" a single atomic insert rather than a read-then-write
+-- race between two scheduler ticks.
+create table if not exists charm_briefings (
+  user_key text not null,
+  day date not null,
+  created_at timestamptz not null default now(),
+  primary key (user_key, day)
+);
 create table if not exists charm_mail_sent (
   id text primary key,
   user_key text not null,
@@ -185,6 +197,7 @@ const MIGRATIONS = [
   // databases need the columns before the scheduler writes them.
   "alter table charm_reminder_outbox add column if not exists brief jsonb",
   "alter table charm_reminder_outbox add column if not exists brief_status text",
+  "alter table charm_reminder_outbox add column if not exists kind text not null default 'reminder'",
   `
   alter table charm_usage add column if not exists day_start date not null default current_date;
   alter table charm_usage add column if not exists day_turns int not null default 0;

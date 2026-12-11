@@ -1051,10 +1051,14 @@ async function pollAnnouncements() {
       dueList.append(li);
     }
 
+    // A briefing and a reminder share this outbox but must not share a voice: the
+    // briefing is already a complete sentence, so prefixing it with "提醒：" would
+    // read as "reminder: good morning. you have two things today."
+    const spoken = fresh.map((a) => (a.kind === "briefing" ? a.text : `提醒：${a.text}`)).join("；");
     setMood("speaking", "在说");
-    statusEl.textContent = "到点了";
+    statusEl.textContent = fresh.some((a) => a.kind === "briefing") ? "早上好" : "到点了";
     replyEl.textContent = fresh.map((a) => a.text).join("；");
-    await speak(`提醒：${fresh.map((a) => a.text).join("；")}`);
+    await speak(spoken);
 
     // Acknowledge after speaking, so a failure to speak leaves it queued.
     await fetch(`${apiBase()}/v1/me/reminders/announcements`, {

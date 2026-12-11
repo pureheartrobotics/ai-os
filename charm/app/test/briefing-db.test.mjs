@@ -1,0 +1,361 @@
+/**
+ * 早晨播报的「一天只发一次」。
+ *
+ * 这条保证不能靠推理，必须对着真数据库验：调度器每 30 秒跑一次，一天里会有几十次
+ * 调用同时问「该播报了吗」。靠「先查有没有发过、再插入」是典型的竞态——两次调用可能
+ * 都查到「没发过」，然后都发。所以这里断言的是那个原子插入本身。
+ *
+ * 用 PGlite（真 Postgres 语义），不是桩。
+ */
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+
+const dir = await mkdtemp(path.join(tmpdir(), "charm-briefing-db-"));
+process.env.CHARM_PGLITE_DIR = dir;
+
+const { sql } = await import("../lib/db.mjs");
+const { claimBriefing, releaseBriefing, maybeSendBriefing, runBriefings } = await import(
+  "../lib/briefing.mjs"
+);
+
+const KEY = "prod_briefing_a";
+const OTHER = "prod_briefing_b";
+
+async function clean() {
+  await sql("delete from charm_briefings where user_key in ($1, $2)", [KEY, OTHER]);
+  await sql("delete from charm_reminder_outbox where user_key in ($1, $2)", [KEY, OTHER]);
+  await sql("delete from charm_reminders where user_key in ($1, $2)", [KEY, OTHER]);
+  await sql("delete from charm_calendar_events where user_key in ($1, $2)", [KEY, OTHER]);
+  await sql("delete from charm_profile where user_key in ($1, $2)", [KEY, OTHER]);
+}
+
+after(async () => {
+  await clean();
+  await rm(dir, { recursive: true, force: true });
+});
+
+/** 2026-12-11 07:30 北京时间。 */
+const AT_0730_CST = new Date("2026-12-10T23:30:00.000Z");
+
+test("同一天第二次认领必然失败", async () => {
+  await clean();
+  assert.equal(await claimBriefing(KEY, "2026-12-11"), true, "第一次该拿到名额");
+  assert.equal(await claimBriefing(KEY, "2026-12-11"), false, "第二次必须失败，否则会播两遍");
+
+  // 换个人不受影响：名额是按人的，不是全局的。
+  assert.equal(await claimBriefing(OTHER, "2026-12-11"), true);
+  await clean();
+});
+
+test("并发认领只有一个成功", async () => {
+  // 这正是调度器每 30 秒一次的实际情况：多个 tick 同时到这里。
+  await clean();
+  const results = await Promise.all(
+    Array.from({ length: 8 }, () => claimBriefing(KEY, "2026-12-11"))
+  );
+  assert.equal(results.filter(Boolean).length, 1, "八个并发里只能有一个拿到名额");
+  await clean();
+});
+
+test("退回名额后可以重试", async () => {
+  // 拼不出内容时不该占位，否则今天永远不会再试。
+  await clean();
+  assert.equal(await claimBriefing(KEY, "2026-12-11"), true);
+  await releaseBriefing(KEY, "2026-12-11");
+  assert.equal(await claimBriefing(KEY, "2026-12-11"), true, "退回后应当能重新拿到");
+  await clean();
+});
+
+test("第二天照常播报", async () => {
+  await clean();
+  assert.equal(await claimBriefing(KEY, "2026-12-11"), true);
+  assert.equal(await claimBriefing(KEY, "2026-12-12"), true, "新的一天应当重新播报");
+  await clean();
+});
+
+test("到点才发，而且排进发件箱的是 kind=briefing", async () => {
+  await clean();
+  const sent = [];
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async (userKey, text) => {
+      sent.push({ userKey, text });
+      // 用真实的入队路径，才能断言 kind 写对了。
+      const { enqueueBriefing } = await import("../lib/reminder-scan.mjs");
+      await enqueueBriefing(userKey, text);
+    },
+  });
+  assert.equal(r.sent, true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /早上好/);
+
+  const rows = await sql(
+    `select kind, text from charm_reminder_outbox where user_key = $1 order by created_at desc limit 1`,
+    [KEY]
+  );
+  assert.equal(rows[0].kind, "briefing", "播报必须标成 briefing，否则会被念成「提醒你：」");
+  await clean();
+});
+
+test("同一轮里重复调用只发一次", async () => {
+  await clean();
+  let count = 0;
+  const enqueue = async () => {
+    count += 1;
+  };
+  const base = { userKey: KEY, now: AT_0730_CST, offsetMinutes: 480, at: "07:30", enqueue };
+  await maybeSendBriefing(base);
+  const second = await maybeSendBriefing(base);
+  await maybeSendBriefing(base);
+  assert.equal(count, 1, "一天只应排一条");
+  assert.equal(second.reason, "already-sent");
+  await clean();
+});
+
+test("还没到点就不查素材也不排队", async () => {
+  await clean();
+  const early = new Date("2026-12-10T22:00:00.000Z"); // 06:00 CST
+  let called = false;
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: early,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async () => {
+      called = true;
+    },
+  });
+  assert.equal(r.sent, false);
+  assert.equal(r.reason, "too-early");
+  assert.equal(called, false);
+  const rows = await sql(`select 1 from charm_briefings where user_key = $1`, [KEY]);
+  assert.equal(rows.length, 0, "没到点不该占名额，否则当天就再也不会发");
+  await clean();
+});
+
+test("关掉播报时完全不动", async () => {
+  await clean();
+  let called = false;
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enabled: false,
+    enqueue: async () => {
+      called = true;
+    },
+  });
+  assert.equal(r.sent, false);
+  assert.equal(r.reason, "disabled");
+  assert.equal(called, false);
+  await clean();
+});
+
+test("入队失败会退回名额，下一轮还能重试", async () => {
+  await clean();
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async () => {
+      throw new Error("db down");
+    },
+  });
+  assert.equal(r.sent, false);
+  assert.match(r.reason, /enqueue-failed/);
+  const rows = await sql(`select 1 from charm_briefings where user_key = $1`, [KEY]);
+  assert.equal(rows.length, 0, "失败不该占掉今天的名额");
+
+  const retry = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async () => {},
+  });
+  assert.equal(retry.sent, true, "退回后应当能重试成功");
+  await clean();
+});
+
+test("播报同时寄邮件：只进发件箱的话，早上没人开网页就永远收不到", async () => {
+  // 发件箱是拉取通道：没人打开页面，四小时后过期，谁都没说话。邮件是唯一能在
+  // 离线状态下送到人的通道，所以这封信不是「附加功能」，是「主动」的前提。
+  await clean();
+  const mailed = [];
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async () => {},
+    sendEmail: async (userKey, text) => {
+      mailed.push({ userKey, text });
+      return true;
+    },
+  });
+  assert.equal(r.sent, true);
+  assert.equal(r.mailed, true);
+  assert.equal(mailed.length, 1);
+  assert.match(mailed[0].text, /早上好/);
+  await clean();
+});
+
+test("邮件发不出去不算失败，也不撤销已经排好的播报", async () => {
+  // 邮件有临时故障（SMTP 抖动）时，发件箱里那条还在，网页一打开就能看到。
+  // 为一个附加通道的失败把主通道也撤掉，是本末倒置。
+  await clean();
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async () => {},
+    sendEmail: async () => {
+      throw new Error("smtp down");
+    },
+  });
+  assert.equal(r.sent, true, "播报本身已经成功");
+  assert.equal(r.mailed, false, "但要如实说明邮件没发出去");
+
+  const rows = await sql(`select 1 from charm_briefings where user_key = $1`, [KEY]);
+  assert.equal(rows.length, 1, "名额不该被退回，否则会重复播报");
+  await clean();
+});
+
+test("可以单独关掉邮件，只留发件箱", async () => {
+  await clean();
+  let mailCalled = false;
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    email: false,
+    enqueue: async () => {},
+    sendEmail: async () => {
+      mailCalled = true;
+      return true;
+    },
+  });
+  assert.equal(r.sent, true);
+  assert.equal(mailCalled, false);
+  assert.equal(r.mailed, false);
+  await clean();
+});
+
+test("同一天第二次不会重复寄邮件", async () => {
+  // 重复的早间邮件比没有更烦人。
+  await clean();
+  let count = 0;
+  const opts = {
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async () => {},
+    sendEmail: async () => {
+      count += 1;
+      return true;
+    },
+  };
+  await maybeSendBriefing(opts);
+  await maybeSendBriefing(opts);
+  await maybeSendBriefing(opts);
+  assert.equal(count, 1);
+  await clean();
+});
+
+test("只给写过东西的人播报，不给从没出现过的 workspace", async () => {
+  // 设备、审批、审计里都有 user_key；把那些也算进来，会让从没说过话的 workspace
+  // 收到「早上好」。
+  await clean();
+  await sql(`insert into charm_profile (user_key, profile, memory) values ($1, '', '')`, [KEY]);
+  const result = await runBriefings({
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async () => {},
+  });
+  assert.equal(result.due, true);
+  const keys = result.sent.map((s) => s.userKey);
+  assert.ok(keys.includes(KEY), "用过的人应当收到");
+  assert.ok(!keys.includes(OTHER), "没出现过的人不该收到");
+  await clean();
+});
+
+test("真实日程会进入播报正文", async () => {
+  await clean();
+  await sql(
+    `insert into charm_calendar_events (id, user_key, summary, location, starts_at, all_day)
+     values ('evt_brief_1', $1, '产品评审', '3 号会议室', '2026-12-11T10:00:00+08:00', false)`,
+    [KEY]
+  );
+  const sent = [];
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async (_k, text) => {
+      sent.push(text);
+    },
+  });
+  assert.equal(r.sent, true);
+  assert.match(sent[0], /产品评审/);
+  assert.match(sent[0], /10点/);
+  await clean();
+});
+
+test("今天的待办提醒会进入播报正文", async () => {
+  // 播报要说的是「今天还有哪些事」，提醒表是这句话的主要来源。
+  await clean();
+  await sql(
+    `insert into charm_reminders (id, user_key, text, when_text, due_at)
+     values ('rem_brief0001', $1, '交房租', '今天 20:00', '2026-12-11T20:00:00+08:00')`,
+    [KEY]
+  );
+  const sent = [];
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async (_k, text) => {
+      sent.push(text);
+    },
+  });
+  assert.equal(r.sent, true);
+  assert.match(sent[0], /待办提醒/);
+  assert.match(sent[0], /交房租/);
+  await clean();
+});
+
+test("明天的提醒不会被当成今天的待办", async () => {
+  // 「今天有什么安排」只该说今天。把明天的也算进来会让播报变成日程表的复读。
+  await clean();
+  await sql(
+    `insert into charm_reminders (id, user_key, text, when_text, due_at)
+     values ('rem_brief0002', $1, '明天的事', '明天 20:00', '2026-12-12T20:00:00+08:00')`,
+    [KEY]
+  );
+  const sent = [];
+  await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    enqueue: async (_k, text) => {
+      sent.push(text);
+    },
+  });
+  assert.ok(!sent[0].includes("明天的事"), "明天的提醒不该出现在今天的播报里");
+  await clean();
+});

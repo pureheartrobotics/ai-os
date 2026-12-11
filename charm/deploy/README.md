@@ -256,7 +256,53 @@ sleep 35
 sudo journalctl -u charm-server -n 20 | grep self-watch   # → self-watch: stale
 ```
 
-## 7. 观测
+## 7. 早晨播报
+
+不用等用户开口，每天早上把今天的安排说一遍。这是「助理」和「问答框」的分界线。
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `CHARM_BRIEFING_TIME` | `07:30` | 用户本地时区的播报时间（受 `CHARM_TZ_OFFSET_MINUTES` 影响） |
+| `CHARM_BRIEFING` | 开 | 设 `0` 关闭 |
+| `CHARM_BRIEFING_EMAIL` | 开 | 设 `0` 只写发件箱，不寄邮件 |
+
+内容来自已有数据，全部是确定性的：
+
+- 今天的日程（定时在前，全天单独说）
+- 今天还没到点的提醒
+- 未读邮件数量
+
+**刻意不调用模型。** 播报的可靠性比措辞重要：一次超时或额度用尽就等于今天没播报，
+而用户看到的只是「今天它没说话」。模板由确定性数据拼出来，不花钱、不失败、没有延迟。
+
+**两条通道，缺一不可。** 发件箱是拉取式的——早上七点半没人开着网页，那条播报就会在
+四小时后无声过期。所以同时寄一封邮件：邮件是唯一能送到不在线的人手上的通道。邮件发
+不出去不算失败，发件箱里那条还在。
+
+三个设计约束：
+
+1. **一人一天一条。** 由 `charm_briefings` 表的主键 `(user_key, day)` 保证。调度器每
+   30 秒问一次，靠的是那个原子插入，而不是「先查后插」——后者在重复调用下会发两条。
+2. **迟到会补，但不会补到下午。** 07:30 服务器可能在重启，所以之后四小时内仍会补发；
+   超过就放弃今天。十二点说「早上好，今天有两个安排」很奇怪。
+3. **空的日子也要说话。** 「今天没有日程安排」本身就是答案，沉默不是。
+
+播报和提醒共用 `charm_reminder_outbox`，用 `kind` 区分：提醒会念成「提醒你：…」，
+播报原样念出来。播报在发件箱里留 4 小时（提醒只有 30 分钟）——人可能九点才打开网页。
+
+验证播报确实会到（把时间设成刚刚过去）：
+
+```bash
+CHARM_BRIEFING_TIME=$(TZ=Asia/Shanghai date -d '-10 min' +%H:%M) \
+  PORT=18990 CHARM_PGLITE_DIR=/tmp/briefing-probe node server.mjs
+# 日志里应出现：briefing queued for owner_...
+
+curl -s -H "Authorization: Bearer $CHARM_OWNER_TOKEN" \
+  http://127.0.0.1:18990/v1/me/reminders/announcements | jq '.announcements[0]'
+# → { "kind": "briefing", "text": "早上好。今天有1个安排：…" }
+```
+
+## 8. 观测
 
 服务每 `CHARM_METRICS_INTERVAL_MS`（默认 60 秒）往 journald 打一行 JSON，也能按需拉取。
 
@@ -288,19 +334,20 @@ curl -s -H "x-charm-internal: $CHARM_INTERNAL_TOKEN" \
 
 `CHARM_METRICS_INTERVAL_MS=0` 可关掉周期日志；内部端点仍然可用。
 
-## 8. 常驻服务多了什么
+## 9. 常驻服务多了什么
 
 | 能力 | 无服务器 | 本部署 |
 | --- | --- | --- |
 | 单次调用上限 | 60 秒 | 无（仍受各模型调用自己的超时约束） |
 | 提醒 | 设备在线才响 | 调度器每 30s 扫描，写进发件箱；网页与网关各自领取 |
+| 早晨播报 | 做不到（没有常驻进程） | 每天定点由调度器排一条，一人一天一条 |
 | 超时重试 | 超时后不再盲目重试（会顶到 60s） | 同一策略，但现在可以把 `CHARM_CHAT_TIMEOUT_MS` 放宽 |
 | 连接 | 每次新进程 | 复用 Postgres 连接池 |
 
 调度器与网关**都**能领取提醒，且都是 compare-and-swap，所以同时运行不会重复播报——
 测试 `charm/app/test/reminder-outbox.test.mjs` 专门覆盖了这个竞争。
 
-## 9. 与托管形态并存
+## 10. 与托管形态并存
 
 `charm/app/api/**` 原样保留了无服务器入口。两套可以同时跑（各自连自己的库，或共用同一个
 Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）。
@@ -308,7 +355,7 @@ Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）
 不要两套都连同一个库又都开调度器又都开网关——虽然领取是原子的不会重复播报，但会在审计里
 留下两倍的扫描痕迹，排查时容易误判。
 
-## 10. 回滚
+## 11. 回滚
 
 服务挂了就把 Caddy 指回托管域名，或直接 `systemctl stop charm-server`。
 数据在 Postgres 里，与托管形态的 `DATABASE_URL` 是同一套 schema，可以互导。
