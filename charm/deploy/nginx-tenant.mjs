@@ -47,7 +47,7 @@ function locations(id, { appPort, gwPort, atRoot }) {
   const blocks = [];
 
   const wsProxy = (loc, target) => `
-    location ${loc} {
+    location ^~ ${loc} {
         proxy_pass ${target};
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -58,8 +58,8 @@ function locations(id, { appPort, gwPort, atRoot }) {
         proxy_read_timeout 3600s;
     }`;
 
-  const httpProxy = (loc, target) => `
-    location ${loc} {
+  const httpProxy = (loc, target, { exact = true } = {}) => `
+    location ${exact && loc !== "/" ? "^~ " : ""}${loc} {
         # 结尾的斜杠会剥掉 ${loc}，实例收到的仍是 \`/\`——它不知道自己被挂了前缀。
         proxy_pass ${target};
         proxy_http_version 1.1;
@@ -70,8 +70,15 @@ function locations(id, { appPort, gwPort, atRoot }) {
         proxy_read_timeout 180s;
     }`;
 
-  // 语音：设备连 /xiaozhi/<id>/v1/，网关自身只认 /v1/。
-  blocks.push(wsProxy(`/xiaozhi/${id}/`, `http://127.0.0.1:${gwPort}/`));
+  // 语音网关监听的是 `/xiaozhi/v1/`（见 voice-gateway/src/server.mjs）。
+  //
+  // 所以租户入口 `/xiaozhi/<id>/v1/` 必须把 `/xiaozhi/<id>/` 改写成 `/xiaozhi/`，
+  // 而不是剥成 `/v1/`——剥掉 `/xiaozhi/` 会让网关直接拒连。
+  blocks.push(wsProxy(`/xiaozhi/${id}/`, `http://127.0.0.1:${gwPort}/xiaozhi/`));
+  // 不带结尾斜杠的形式也要接住：用户手打地址、或代码里少了斜杠时都会走到这里。
+  // 直接 301 到带斜杠的版本，之后相对路径才能正确解析成 `/u/<id>/xxx`。
+  blocks.push(`
+    location = /u/${id} { return 301 /u/${id}/; }`);
   blocks.push(httpProxy(`/u/${id}/`, `http://127.0.0.1:${appPort}/`));
 
   if (atRoot) {
@@ -83,8 +90,14 @@ function locations(id, { appPort, gwPort, atRoot }) {
     //
     // 用重定向会让 `/app.js` 这类根路径资源失去匹配，整页白屏——所以这里不用重定向，
     // 直接把根路径给默认租户。
-    blocks.push(wsProxy("/xiaozhi/", `http://127.0.0.1:${gwPort}/`));
-    blocks.push(httpProxy("/", `http://127.0.0.1:${appPort}/`));
+    //
+    // 默认语音只接 `/xiaozhi/v1/`（不写 `/xiaozhi/`）：
+    //   1. `proxy_pass` 不带结尾斜杠，原样把 `/xiaozhi/v1/` 交给网关；
+    //   2. 不抢走 `/xiaozhi/<不存在的租户>/`，让主配置里的正则 404 兜底真正生效。
+    blocks.push(wsProxy("/xiaozhi/v1/", `http://127.0.0.1:${gwPort}`));
+    // 根路径**刻意不用 `^~`**：`^~` 前缀一旦匹配就不再检查正则，于是 `/u/`
+    // 的 404 兜底永远没机会执行——不存在的租户会落到默认租户的页面上。
+    blocks.push(httpProxy("/", `http://127.0.0.1:${appPort}/`, { exact: false }));
   }
   return blocks.join("\n");
 }

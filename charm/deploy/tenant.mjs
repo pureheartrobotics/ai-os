@@ -23,28 +23,40 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, unlinkSync, chmodSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const RLS_SQL = path.join(HERE, "rls.sql");
+const NGINX_GEN = path.join(HERE, "nginx-tenant.mjs");
 const TENANT_DIR = "/etc/charm/tenants";
 const APP_PORT_BASE = Number(process.env.CHARM_TENANT_APP_PORT_BASE || 18800);
 const GW_PORT_BASE = Number(process.env.CHARM_TENANT_GW_PORT_BASE || 18900);
 const OWNER = "charm";
 /** 从旧部署继承的共享文件；只用来读取一次，之后不再依赖。 */
 const LEGACY_ENV = "/etc/charm/charm.env";
+const RELAY_ENV = "/etc/charm/relay.env";
 
 const ID_RE = /^[a-z][a-z0-9_-]{1,30}$/;
+/** `v1` 会和默认语音入口 `/xiaozhi/v1/` 冲突，禁止用作租户 id。 */
+const RESERVED_IDS = new Set(["v1"]);
 
 function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { encoding: "utf8", ...opts });
 }
 
-function sqlAsPostgres(sqlText) {
-  return run("sudo", ["-u", "postgres", "psql", "-t", "-A", "-c", sqlText]);
+function sqlAsPostgres(sqlText, dbName = "") {
+  const args = ["-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-t", "-A"];
+  if (dbName) args.push("-d", dbName);
+  args.push("-c", sqlText);
+  // 切到 / 执行：从 /root 下跑 sudo -u postgres 会打印无意义的权限告警。
+  return run("sudo", args, { cwd: "/" });
 }
 
 /** 只允许安全字符：租户 id 会进文件名、数据库名和 systemd 单元名。 */
 function assertId(id) {
-  if (!ID_RE.test(String(id || ""))) {
-    throw new Error(`租户 id 不合法：${id}（只允许小写字母开头的 a-z0-9_-，2–31 位）`);
+  const s = String(id || "");
+  if (!ID_RE.test(s) || RESERVED_IDS.has(s)) {
+    throw new Error(`租户 id 不合法：${id}（只允许小写字母开头的 a-z0-9_-，2–31 位，且不能为保留名）`);
   }
 }
 
@@ -213,18 +225,162 @@ function portBusy(port) {
  * 中转不可用时不静默跳过——那会让租户拿到空密钥、启动即失败，而错误信息指向
  * 「配置不完整」，排查会往完全错误的方向走。
  */
+function findRelayTokenTool() {
+  const candidates = [
+    path.join(HERE, "..", "relay", "relay-token.mjs"),
+    "/opt/charm/charm/relay/relay-token.mjs",
+  ];
+  return candidates.find((p) => existsSync(p)) || "";
+}
+
 function issueRelayToken(tenantId) {
   const relayUrl = (process.env.CHARM_RELAY_URL || "http://127.0.0.1:8795").trim();
-  const tool = "/opt/charm/charm/relay/relay-token.mjs";
-  if (!existsSync(tool)) {
+  const tool = findRelayTokenTool();
+  if (!tool) {
     throw new Error(
-      `找不到 ${tool}：中转未安装。租户必须走中转，不能把平台密钥复制进它的 env。`
+      `找不到 relay-token.mjs：中转未安装。租户必须走中转，不能把平台密钥复制进它的 env。`
     );
   }
   const out = run("node", [tool, "issue", tenantId], { encoding: "utf8" });
   const m = /^token=(.+)$/m.exec(out);
   if (!m) throw new Error(`签发中转令牌失败：${out.slice(0, 200)}`);
   return { relayUrl, relayToken: m[1].trim() };
+}
+
+function revokeRelayTokens(tenantId) {
+  const tool = findRelayTokenTool();
+  if (!tool) return;
+  try {
+    const out = run("node", [tool, "revoke", tenantId], { encoding: "utf8" }).trim();
+    if (out) console.log(out);
+  } catch (e) {
+    console.warn(`吊销中转令牌失败（可手工执行 relay-token.mjs revoke ${tenantId}）：${e.message}`);
+  }
+}
+
+/** 从已有配置里取 charm 数据库角色的口令；不依赖单独的 db-password 文件。 */
+function resolveDbPassword(previous, ids) {
+  const extract = (url) => {
+    const m = /:\/\/[^:]+:([^@]+)@/.exec(String(url || ""));
+    return m ? m[1] : "";
+  };
+  const candidates = [
+    previous.DATABASE_URL,
+    readEnvFile(tenantEnvPath("default")).DATABASE_URL,
+    ...ids.filter((x) => x !== "default").map((x) => readEnvFile(tenantEnvPath(x)).DATABASE_URL),
+    readEnvFile(LEGACY_ENV).DATABASE_URL,
+    readEnvFile(RELAY_ENV).CHARM_RELAY_DATABASE_URL,
+  ];
+  for (const url of candidates) {
+    const pw = extract(url);
+    if (pw) return pw;
+  }
+  if (existsSync("/etc/charm/db-password")) {
+    const pw = readFileSync("/etc/charm/db-password", "utf8").trim();
+    if (pw) return pw;
+  }
+  throw new Error(
+    "找不到数据库角色 charm 的口令（已查当前租户、/etc/charm/tenants/*.env、charm.env、relay.env）"
+  );
+}
+
+/** 等实例就绪并完成建表：`/health` 不碰库，只有带令牌的 `/v1/me` 返回 200 才证明表都建好了。 */
+async function waitForAppReady(appPort, ownerToken, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = "未响应";
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${appPort}/v1/me`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+        signal: AbortSignal.timeout(2000),
+      });
+      if (res.ok) return;
+      lastError = `HTTP ${res.status}`;
+    } catch (e) {
+      lastError = e.message || String(e);
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`实例 127.0.0.1:${appPort} 在 ${timeoutMs}ms 内未就绪（最后结果：${lastError}）`);
+}
+
+/** 用超级用户为租户库启用全套 RLS（角色权限 + 认证函数 + 16 张表强制策略），并当场验核。 */
+function applyRls(dbName) {
+  if (!existsSync(RLS_SQL)) {
+    throw new Error(`找不到 ${RLS_SQL}，无法启用行级安全`);
+  }
+  run(
+    "sudo",
+    ["-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-d", dbName, "-f", RLS_SQL],
+    { cwd: "/", stdio: "pipe" }
+  );
+  const check = sqlAsPostgres(
+    `select
+       (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relname like 'charm_%'
+          and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity),
+       (select count(*)::int from pg_proc p
+          join pg_namespace n on n.oid = p.pronamespace
+          join pg_roles r on r.oid = p.proowner
+        where n.nspname = 'public'
+          and p.proname in ('charm_device_owner', 'charm_pairing_owner')
+          and p.prosecdef and r.rolbypassrls),
+       (has_table_privilege('charm_auth', 'public.charm_devices', 'SELECT')
+        and has_table_privilege('charm_auth', 'public.charm_pairing_codes', 'SELECT'))`,
+    dbName
+  ).trim();
+  const [forcedStr, fnsStr, readableStr] = check.split("|");
+  const forced = Number(forcedStr);
+  const fns = Number(fnsStr);
+  const readable = readableStr === "t";
+  if (forced < 16 || fns < 2 || !readable) {
+    throw new Error(
+      `RLS 校验未通过（库 ${dbName}：forced=${forced} fns=${fns} auth_readable=${readable}）`
+    );
+  }
+  console.log(`已为 ${dbName} 启用全套 RLS（forced=${forced}, fns=${fns}, auth_readable=true）`);
+}
+
+/** 重新生成 nginx 租户路由并校验重载，等新 worker 接管后再返回。本机没装 nginx 时静默跳过。 */
+async function syncNginx() {
+  if (!existsSync(NGINX_GEN)) return;
+  try {
+    run("which", ["nginx"], { stdio: "ignore" });
+  } catch {
+    return;
+  }
+  const out = run("node", [NGINX_GEN], { encoding: "utf8" }).trim();
+  if (out) console.log(out);
+  run("nginx", ["-t"], { stdio: "pipe" });
+  try {
+    run("systemctl", ["is-active", "--quiet", "nginx"]);
+  } catch {
+    console.log("nginx 未运行，已生成配置但未重载");
+    return;
+  }
+
+  // `systemctl reload nginx` 发完 SIGHUP 就立刻返回，此时旧 worker 还在接请求，
+  // 紧接着访问新建/刚删的入口会短暂 404 或 502。等新 worker 出现并接管后再返回。
+  const workerPids = () => {
+    try {
+      const master = run("systemctl", ["show", "-p", "MainPID", "--value", "nginx"]).trim();
+      if (!master || master === "0") return [];
+      return run("pgrep", ["-P", master]).trim().split(/\s+/).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  const before = new Set(workerPids());
+  run("systemctl", ["reload", "nginx"]);
+  if (before.size > 0) {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      const now = workerPids();
+      if (now.length > 0 && now.every((pid) => !before.has(pid))) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  console.log("nginx 配置校验通过并已重载");
 }
 
 /** 谁占着这个端口。返回 systemd 单元名（不是进程名）。
@@ -257,7 +413,15 @@ async function create(id, { name = "", port = 0, tz = "480", mailUser = "", mail
   const envPath = tenantEnvPath(id);
   const previous = readEnvFile(envPath);
   const ids = existingIds();
-  const { app, gw } = allocatePorts(ids, Number(port) || 0);
+  const existingApp = Number(previous.PORT) || 0;
+  const existingGw = Number(previous.CHARM_GATEWAY_PORT) || 0;
+  const { app, gw } =
+    existingApp && existingGw && !port
+      ? { app: existingApp, gw: existingGw }
+      : allocatePorts(
+          ids.filter((x) => x !== id),
+          Number(port) || 0
+        );
 
   // 已有值一律复用：重跑 create 不该把某人的令牌或密钥悄悄换掉。
   const ownerToken = previous.CHARM_OWNER_TOKEN || randomBytes(32).toString("base64url");
@@ -277,23 +441,15 @@ async function create(id, { name = "", port = 0, tz = "480", mailUser = "", mail
   // 1) 数据库
   const exists = sqlAsPostgres(`select 1 from pg_database where datname = '${dbName}'`).trim();
   if (!exists) {
-    sqlAsPostgres(`create database ${dbName}`);
+    sqlAsPostgres(`create database ${dbName} owner ${OWNER}`);
     console.log(`已创建数据库 ${dbName}`);
   } else {
     console.log(`数据库 ${dbName} 已存在，跳过`);
   }
   sqlAsPostgres(`grant all privileges on database ${dbName} to ${OWNER}`);
 
-  // 2) 属主角色口令从旧位置读一次，之后只写进这个人的 DATABASE_URL。
-  //    `/etc/charm/db-password` 是历史遗留：运行时没有任何代码读它，同一个密码在
-  //    DATABASE_URL 里存了第二份。改密码要动两处，改一处就留下一个显示旧密码的文件。
-  const legacy = readEnvFile(LEGACY_ENV);
-  const dbPassword = (() => {
-    const m = /:\/\/[^:]+:([^@]+)@/.exec(previous.DATABASE_URL || legacy.DATABASE_URL || "");
-    if (m) return m[1];
-    if (existsSync("/etc/charm/db-password")) return readFileSync("/etc/charm/db-password", "utf8").trim();
-    return "";
-  })();
+  // 2) 属主角色口令：从已有租户或遗留配置读取，不再依赖已删的 db-password。
+  const dbPassword = resolveDbPassword(previous, ids);
 
   // 3) 环境文件：这个人的全部配置，一处。
   //
@@ -344,15 +500,22 @@ async function create(id, { name = "", port = 0, tz = "480", mailUser = "", mail
   run("chown", ["root:root", envPath]);
   console.log(`已写 ${envPath}（app=${app} gw=${gw} db=${dbName}）`);
 
-  // 4) 起服务
+  // 4) 起服务并等它把表建齐
   run("systemctl", ["daemon-reload"]);
   run("systemctl", ["enable", "--now", `charm-tenant@${id}.service`]);
   run("systemctl", ["enable", "--now", `charm-tenant-gw@${id}.service`]);
+  await waitForAppReady(app, ownerToken);
+
+  // 5) 用超级用户启用全套 RLS（角色权限 + 认证函数 + 16 张表强制策略）
+  applyRls(dbName);
+
+  // 6) 生成 nginx 租户路由并重载，外部入口立刻可用
+  await syncNginx();
 
   console.log("");
   console.log(`租户 ${id} 已创建`);
-  console.log(`  网页   http://127.0.0.1:${app}/`);
-  console.log(`  语音   ws://127.0.0.1:${gw}/xiaozhi/v1/`);
+  console.log(`  网页   /u/${id}/ （本机 http://127.0.0.1:${app}/）`);
+  console.log(`  语音   /xiaozhi/${id}/v1/ （本机 ws://127.0.0.1:${gw}/xiaozhi/v1/）`);
   console.log(`  令牌   ${ownerToken}`);
   console.log(`         （这是唯一一次打印。文件在 ${envPath}，600 权限。）`);
 }
@@ -378,10 +541,12 @@ function list() {
       gwState = "inactive";
     }
     const keyState = (env.DEEPSEEK_API_KEY || "").trim() ? "有" : "缺";
+    const dbMatch = /\/([a-z0-9_]+)(?:\?|$)/.exec(env.DATABASE_URL || "");
+    const actualDb = dbMatch ? dbMatch[1] : dbNameFor(id);
     console.log(
       `${id.padEnd(14)} app=${String(env.PORT || "?").padEnd(6)}(${appState.padEnd(8)}) ` +
         `gw=${String(env.CHARM_GATEWAY_PORT || "?").padEnd(6)}(${gwState.padEnd(8)}) ` +
-        `key=${keyState} db=${dbNameFor(id)}`
+        `key=${keyState} db=${actualDb}`
     );
   }
 }
@@ -409,16 +574,27 @@ async function remove(id, { keepData = false } = {}) {
   const envPath = tenantEnvPath(id);
   if (existsSync(envPath)) unlinkSync(envPath);
 
+  // 吊销这个租户的中转令牌：删掉租户后旧令牌不该还能花平台的钱。
+  revokeRelayTokens(id);
+
   if (!keepData) {
+    const dbName = dbNameFor(id);
     try {
-      sqlAsPostgres(`drop database if exists ${dbNameFor(id)}`);
-      console.log(`已删除数据库 ${dbNameFor(id)}`);
+      // 刚停服务时连接可能还没完全断开；先踢掉残留会话再删库。
+      sqlAsPostgres(
+        `select pg_terminate_backend(pid) from pg_stat_activity where datname = '${dbName}' and pid <> pg_backend_pid()`
+      );
+      sqlAsPostgres(`drop database if exists ${dbName}`);
+      console.log(`已删除数据库 ${dbName}`);
     } catch (e) {
       console.log(`删除数据库失败（可手工处理）：${e.message}`);
     }
   } else {
     console.log("保留了数据库与数据。");
   }
+
+  // 同步清理 nginx 路由并重载，删掉的入口立刻回 404 而不是 502。
+  await syncNginx();
   console.log(`租户 ${id} 已移除`);
 }
 
