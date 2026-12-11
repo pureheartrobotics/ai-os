@@ -217,6 +217,51 @@ test("alert still fires if the server forgets to fold the scheduler into ok", as
   }
 });
 
+test("a scheduler failing every tick names the failure, not just the age", async () => {
+  // 数据库连不上时每轮都失败。只说「多少秒没有完成一轮」读起来像变慢，
+  // 实际上这一轮什么都没扫、一条提醒都没排。要把原因和次数写出来。
+  const a = await startDegraded(18838, {
+    enabled: true,
+    ok: false,
+    last_tick_age_ms: 130_000,
+    ticks: 0,
+    consecutive_failures: 4,
+    last_error: "connect ECONNREFUSED 127.0.0.1:5432",
+  });
+  const b = await startProbe(18839, true);
+  await freshBackup();
+  try {
+    const r = await runWatchdog({
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18838/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18839/health",
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /连续 4 轮扫描失败/);
+    assert.match(r.out, /ECONNREFUSED/);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("the gateway is not judged by a scheduler field it never claimed", async () => {
+  // 只有 charm-server 跑提醒调度。拿网关的 scheduler 字段下判断，等于替它声明
+  // 一件它没说过的事——真实网关的 /health 里根本没有这个字段。
+  const a = await startProbe(18840, true);
+  const b = await startHealthBody(18841, { ok: true });
+  await freshBackup();
+  try {
+    const r = await runWatchdog({
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18840/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18841/health",
+    });
+    assert.equal(r.code, 0, "网关没有调度器，不该因此告警");
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
 test("a stale backup alerts even when everything else is fine", async () => {  const a = await startProbe(18805, true);
   const b = await startProbe(18806, true);
   // 独立目录：别的测试留下的新备份会让「最新一份」变新，这条就测不出来了。

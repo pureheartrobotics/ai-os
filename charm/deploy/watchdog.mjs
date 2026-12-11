@@ -7,10 +7,13 @@
  *
  * 这个脚本由 cron 每 5 分钟跑一次，检查四件事：
  *
- *   1. `charm-server /health` 能回 200
+ *   1. `charm-server /health` 能回 200，**并且提醒调度器还在推进**
  *   2. `voice-gateway /health` 能回 200
  *   3. 根分区剩余空间够（低于阈值告警）
  *   4. 最近一次备份不超过 48 小时
+ *
+ * 第一条比「端口开着」严格：调度器卡住时进程照样活着、每个请求都成功，而提醒
+ * 已经停了。那是这个产品唯一不能静默失效的东西。
  *
  * 通知走已有的邮件通道（复用 lib/mail-send.mjs 的 SMTP 凭据），所以不需要额外
  * 的服务或 webhook。
@@ -95,7 +98,7 @@ const REALERT_H = Number(process.env.CHARM_REALERT_H || 6);
 /** 单次检查的超时：挂了的路由不该让 watchdog 自己也挂住。 */
 const PROBE_TIMEOUT_MS = 8000;
 
-async function probe(url) {
+async function probe(url, { scheduler = false } = {}) {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
@@ -103,15 +106,18 @@ async function probe(url) {
     // the process answers but is degraded, and "ok=false" alone would tell the
     // reader nothing about what to fix.
     const body = await res.json().catch(() => null);
-    // Judge the scheduler on its own, not only through the top-level `ok`.
-    // The two are consistent today, but a future change that made `ok` mean
-    // "process up" again would silently reintroduce the blind spot: a stopped
-    // scheduler is the failure that matters most and is invisible from a 200.
-    if (body?.scheduler?.enabled && body.scheduler.ok === false) {
+    // Only charm-server runs the reminder scheduler. Judging the gateway by a
+    // `scheduler` field would be reading a claim it never made.
+    if (scheduler && body?.scheduler?.enabled && body.scheduler.ok === false) {
       const age = body.scheduler.last_tick_age_ms;
-      const ageText =
-        typeof age === "number" ? `已 ${Math.round(age / 1000)} 秒没有完成一轮` : "从未完成一轮";
-      return { ok: false, detail: `提醒调度停摆（${ageText}）` };
+      const fails = body.scheduler.consecutive_failures;
+      const why =
+        typeof fails === "number" && fails > 0
+          ? `连续 ${fails} 轮扫描失败：${body.scheduler.last_error || "原因未知"}`
+          : typeof age === "number"
+            ? `已 ${Math.round(age / 1000)} 秒没有完成一轮`
+            : "从未完成一轮";
+      return { ok: false, detail: `提醒调度停摆（${why}）` };
     }
     if (body && body.ok === false) return { ok: false, detail: "ok=false" };
     return { ok: true, detail: "" };
@@ -194,7 +200,7 @@ async function sendAlert(subject, body) {
 async function main() {
   const checks = [];
 
-  const server = await probe(SERVER_HEALTH);
+  const server = await probe(SERVER_HEALTH, { scheduler: true });
   checks.push({ name: "charm-server", ...server });
 
   const gateway = await probe(GATEWAY_HEALTH);
