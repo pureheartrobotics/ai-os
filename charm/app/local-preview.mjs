@@ -10,6 +10,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isApiPath, match } from "./src/routes.mjs";
+import { withRequestContext } from "./lib/tenant-context.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -74,7 +75,8 @@ createServer(async (req, res) => {
     if (handler) {
       // Attach url for handlers that parse query
       req.url = url.pathname + url.search;
-      await handler(req, res);
+      // 同 server.mjs：上下文必须在请求边界建，身份才能传播到调用方。
+      await withRequestContext(() => handler(req, res));
       return;
     }
     await serveStatic(req, res, url.pathname);

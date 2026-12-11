@@ -34,13 +34,36 @@ export function runAs(userKey, fn) {
 }
 
 /**
- * 把上下文接到**当前**这条异步链上，之后所有 await 都继承。
+ * 把上下文接到当前请求上。
  *
- * 用于 HTTP 请求：`requireCaller` 解析出身份后调用它，之后的查询自动带上这个人。
- * 每个请求是独立的异步链，所以不会串台——这也是不用全局变量的原因。
+ * **这个实现是关键，前两版都是错的。** `enterWith` 的语义是「设置当前异步资源的
+ * store」，但它**不会传播回调用者**：`requireCaller` 里 enterWith 之后 return，
+ * 调用方那条链上仍然没有身份。表现为读也读不到、写也被拒（RLS 报 violates policy），
+ * 而单元测试因为调用恰好在同一层而「通过」——最坏的一类假绿。
+ *
+ * 正确的做法：请求边界用 `run()` 建一个**可变的** store 对象（见 `withRequestContext`），
+ * 这里只改它的字段。对象是共享引用，改一次整棵异步树都看得到。
+ *
+ * 没有 store 时（serverless 单次调用、或直接调用库函数）退回 `enterWith`，这样
+ * 非请求场景也能工作，只是传播范围限于当前链。
  */
 export function enterAs(userKey) {
+  const store = storage.getStore();
+  if (store && typeof store === "object") {
+    store.userKey = String(userKey || "");
+    return;
+  }
   storage.enterWith({ userKey: String(userKey || "") });
+}
+
+/**
+ * 在「一个请求」的上下文里执行。
+ *
+ * 必须在请求边界调用（server.mjs 的 dispatch）。它建的 store 对象会被后续所有
+ * `enterAs` 就地修改，所以身份在任意深度的异步调用里都能读到。
+ */
+export function withRequestContext(fn) {
+  return storage.run({ userKey: "" }, fn);
 }
 
 /**

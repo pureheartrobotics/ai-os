@@ -190,3 +190,48 @@ test(
 after(() => {
   // 无全局资源需要释放；保留这个钩子是为了以后加连接时不用改结构。
 });
+
+test("身份能跨函数边界传播（enterWith 做不到，这是真踩过的坑）", async () => {
+  // 第一版用 enterWith，单元测试全过、生产却全站写失败。
+  //
+  // 原因：enterWith 设置的是**当前异步资源**的 store，`requireCaller` 里设完之后
+  // return，调用方那条链上仍然没有身份。在 PGlite 上看不出来（超级用户绕过 RLS），
+  // 在真库上表现为 "new row violates row-level security policy"。
+  //
+  // 正确做法是请求边界用 withRequestContext 建一个可变 store，enterAs 就地改字段。
+  const { withRequestContext } = await import("../lib/tenant-context.mjs");
+
+  // 模拟真实结构：handler → requireCaller（设身份）→ 之后的查询
+  const query = async () => currentSpeaker();
+
+  const requireCaller = async () => {
+    await new Promise((r) => setTimeout(r, 1));
+    enterAs("alice");
+    return { ok: true, userKey: "alice" };
+  };
+
+  const result = await withRequestContext(async () => {
+    const auth = await requireCaller();
+    const immediately = await query();
+    await new Promise((r) => setTimeout(r, 2));
+    const later = await query();
+    return { auth: auth.userKey, immediately, later };
+  });
+
+  assert.equal(result.immediately, "alice", "调用方必须立刻看到身份");
+  assert.equal(result.later, "alice", "更深的异步调用也必须看到");
+});
+
+test("两个请求的上下文互不干扰", async () => {
+  const { withRequestContext } = await import("../lib/tenant-context.mjs");
+  const run = (key) =>
+    withRequestContext(async () => {
+      await new Promise((r) => setTimeout(r, 1));
+      enterAs(key);
+      await new Promise((r) => setTimeout(r, 2));
+      return currentSpeaker();
+    });
+  const [a, b] = await Promise.all([run("alice"), run("bob")]);
+  assert.equal(a, "alice");
+  assert.equal(b, "bob");
+});

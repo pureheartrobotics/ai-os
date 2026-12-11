@@ -28,6 +28,7 @@ import { recordSchedulerStart, recordTick } from "./lib/scheduler-health.mjs";
 import { checkSelfWatch } from "./lib/self-watch.mjs";
 import { validateConfig, configSummary } from "./lib/config.mjs";
 import { registerTenant } from "./lib/db.mjs";
+import { withRequestContext } from "./lib/tenant-context.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -147,7 +148,12 @@ const server = createServer(async (req, res) => {
     if (handler) {
       // Handlers parse req.url themselves, so keep the query string.
       req.url = url.pathname + url.search;
-      await handler(req, res);
+      // 每个请求一条独立的上下文。
+      //
+      // 必须包在这里而不是在 requireCaller 里：那个函数解析完身份就 return 了，
+      // 而身份要能被**它的调用方**以及更深的所有异步调用看到。`storage.run` 建的
+      // store 对象会被 enterAs 就地修改，所以一次赋值，整棵调用树都读得到。
+      await withRequestContext(() => handler(req, res));
     } else {
       await serveStatic(req, res, url.pathname);
     }
