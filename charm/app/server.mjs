@@ -108,6 +108,18 @@ async function serveStatic(req, res, pathname) {
       res.end(JSON.stringify({ detail: "not found" }));
       return;
     }
+    // A missing *asset* must not fall back to index.html.
+    //
+    // The SPA fallback is right for a route (/settings, /today), but wrong for
+    // /format.js: the browser gets HTML with status 200, tries to parse it as a
+    // module, fails, and the entire page goes blank — with nothing in the status
+    // code to show for it. A deploy that forgot one file then looks like a
+    // mystery white screen rather than a 404 pointing at the missing path.
+    if (path.extname(pathname)) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("not found");
+      return;
+    }
     try {
       const data = await readFile(path.join(PUBLIC, "index.html"));
       res.writeHead(200, {
