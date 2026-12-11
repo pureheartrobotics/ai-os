@@ -21,6 +21,7 @@ import { recordModelCall } from "./metrics.mjs";
 import { sendMail, sendConfig } from "./mail-send.mjs";
 import { appendMessage, recentMessages, trimHistory } from "./history.mjs";
 import { confirmationLine, matchApprovalIntent, scopeForIntent } from "./confirm.mjs";
+import { trimWavSilence } from "./wav-trim.mjs";
 import {
   cachedSummary,
   mailConfig,
@@ -1243,5 +1244,10 @@ export async function asrBytes(bytes, filename) {
 
 export async function speakText(text) {
   if (!KEY_AVAILABLE) return null;
-  return deepseekTts(text);
+  const wav = await deepseekTts(text);
+  // Each clip carries ~215 ms of silence at the head and ~212 ms at the tail.
+  // Played back per sentence, a three-sentence reply spent 1.3 s doing nothing —
+  // the "long pause between sentences" the user hears. Trimming here fixes both
+  // the web shell and the device without either of them re-implementing it.
+  return wav ? trimWavSilence(wav) : wav;
 }

@@ -443,6 +443,20 @@ const AUDIT_LABEL = {
   grant_revoked: "撤销授权",
 };
 
+/**
+ * Speak a reply.
+ *
+ * The pause between sentences was the network, not the speech: each sentence
+ * waited for its own TTS round trip (measured 1.0–2.2 s) before a single sample
+ * played, and the waits added up — a three-sentence reply stalled for seconds
+ * between each part.
+ *
+ * So requests are issued up front, all at once, and playback only ever waits for
+ * the next one to be ready. With a warm connection the audio is there by the time
+ * the previous sentence ends, and the gaps collapse to the natural rhythm.
+ *
+ * Failures stay per-sentence: one failed fetch is skipped, not fatal.
+ */
 async function speak(text) {
   if (!text) return;
   // Never read a URL aloud: "h t t p s colon slash slash" is worse than silence,
@@ -456,23 +470,37 @@ async function speak(text) {
   const sentences = splitSentences(speakable);
   if (!sentences.length) return;
   state.abortSpeech = false;
-  for (const sentence of sentences) {
+
+  // Start every request now. The map keeps them in sentence order even though
+  // they resolve out of order.
+  const pending = sentences.map((sentence) => fetchTts(sentence));
+
+  for (let i = 0; i < sentences.length; i++) {
     if (state.abortSpeech) return;
+    let blob = null;
     try {
-      const res = await fetch(`${apiBase()}/v1/me/tts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: sentence }),
-        cache: "no-store",
-      });
-      if (res.status === 204) continue;
-      if (!res.ok) continue;
-      await playBlobAndWait(await res.blob());
+      blob = await pending[i];
     } catch (_) {
-      /* speech is best-effort */
+      continue; // this sentence failed; the rest still play
     }
+    if (!blob) continue;
+    if (state.abortSpeech) return;
+    await playBlobAndWait(blob);
   }
   if (!state.abortSpeech) setMood("idle", "待命");
+}
+
+/** One TTS round trip. Returns null for "nothing to say", rejects on failure. */
+async function fetchTts(sentence) {
+  const res = await fetch(`${apiBase()}/v1/me/tts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: sentence }),
+    cache: "no-store",
+  });
+  if (res.status === 204) return null;
+  if (!res.ok) throw new Error(`tts ${res.status}`);
+  return await res.blob();
 }
 
 /** Split on sentence punctuation so the first sentence is spoken right away. */
