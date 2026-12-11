@@ -79,3 +79,42 @@ export function shortTime(value, { now = new Date() } = {}) {
   const md = `${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
   return `${md} ${hm}`;
 }
+
+/**
+ * 页面挂在哪个路径前缀下。
+ *
+ * 多人共用一台机器时，每个人有自己的入口：`/u/alice/`、`/u/bob/`，默认租户在根上。
+ * 抽成纯函数是为了能断言边界——`/`、`/u/alice/`、`/u/alice`、带文件名的情况都要对，
+ * 而这类错误在浏览器里只表现为「请求打到别人那里」，很难看出来。
+ *
+ * **`/u/alice` 与 `/u/alice/` 必须给出同样的结果。** 用户手打地址时通常不带结尾斜杠，
+ * 两者返回不同的前缀会让 `apiBase()` 在其中一个下算错，请求就会打到别人的实例上。
+ * 所以只有最后一段**看起来像文件名**（带点）时才截掉它。
+ *
+ * @returns {string} "" 或 "/u/alice"（不带结尾斜杠）
+ */
+export function pathPrefix(pathname) {
+  const p = String(pathname || "/");
+  // 去掉结尾斜杠后，只剩最后一段。
+  const trimmed = p.replace(/\/+$/, "");
+  if (!trimmed) return ""; // 原本就是 "/" 或空
+  const lastSlash = trimmed.lastIndexOf("/");
+  const last = trimmed.slice(lastSlash + 1);
+  // 最后一段带点才当成文件名（index.html、app.js）；否则它是目录名，属于前缀本身。
+  if (last.includes(".")) return trimmed.slice(0, lastSlash);
+  return trimmed;
+}
+
+/**
+ * 令牌的 localStorage 键。
+ *
+ * **必须带前缀。** 浏览器的 localStorage 按 origin（协议+主机+端口）隔离，**不看路径**——
+ * 实测过：在 `/u/alice/` 写入的，在 `/u/bob/` 读得到。同一个键名就意味着后登录的人
+ * 会覆盖前一个人，而用户看到的是「我的数据变成别人的了」。
+ *
+ * 根路径保持原来的键名（`charm.ownerToken`），这样现有用户升级后不用重新登录。
+ */
+export function tokenStorageKey(pathname) {
+  const prefix = pathPrefix(pathname);
+  return prefix ? `charm.ownerToken:${prefix}` : "charm.ownerToken";
+}

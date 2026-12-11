@@ -19,7 +19,17 @@ const APP = path.join(here, "..");
 const SERVER = path.join(APP, "server.mjs");
 
 const dir = await mkdtemp(path.join(tmpdir(), "charm-server-"));
-const PORT = 18801;
+let nextPort = 18801;
+function allocPort() {
+  return nextPort++;
+}
+
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGKILL");
+  await exited;
+}
 
 after(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -39,13 +49,13 @@ async function waitForPort(port, ms = 15000) {
   throw new Error(`port ${port} never became ready`);
 }
 
-function start(overrides = {}) {
+function start(port, overrides = {}) {
   return spawn(process.execPath, [SERVER], {
     cwd: APP,
     env: {
       ...process.env,
       CHARM_PGLITE_DIR: dir,
-      PORT: String(PORT),
+      PORT: String(port),
       HOST: "127.0.0.1",
       CHARM_ACCESS_LOG: "0",
       // Long interval: these tests must not depend on a tick happening.
@@ -57,8 +67,9 @@ function start(overrides = {}) {
 }
 
 test("serves the shared route table and static assets", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // A handler route. Unauthenticated now refuses: the long-running server must
@@ -85,8 +96,9 @@ test("serves the shared route table and static assets", async (t) => {
 });
 
 test("a raw request with a literal .. cannot escape the public directory", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // Two layers guard this, and the test asserts the outcome rather than which
@@ -119,8 +131,9 @@ test("a raw request with a literal .. cannot escape the public directory", async
 });
 
 test("a missing asset is 404, not the HTML shell", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // The SPA fallback is right for a client route but fatal for a module: a
@@ -146,31 +159,41 @@ test("a missing asset is 404, not the HTML shell", async (t) => {
 });
 
 test("the page's own module imports all resolve", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // app.js is ES modules loaded by the browser, so a wrong or forgotten import
   // path only shows up as a blank page. Fetching every import it declares turns
   // that into a failed test instead of something a person has to notice.
+  //
+  // 两种写法都要认：`/format.js`（绝对）和 `./format.js`（相对）。
+  // 改成相对是必须的——多人入口把页面挂在 `/u/alice/` 下，绝对路径会让浏览器去根
+  // 路径取默认租户的脚本。而只匹配绝对路径的测试在改动后会「一个 import 都没找到」，
+  // 表现为断言 `imports.length > 0` 失败，看起来像页面坏了。
   const app = await fetch(`http://127.0.0.1:${PORT}/app.js`);
   assert.equal(app.status, 200);
   const source = await app.text();
-  const imports = [...source.matchAll(/from\s+["'](\/[^"']+)["']/g)].map((m) => m[1]);
-  assert.ok(imports.length > 0, "app.js should import at least one module");
-  for (const spec of imports) {
-    const res = await fetch(`http://127.0.0.1:${PORT}${spec}`);
-    assert.equal(res.status, 200, `import ${spec} must resolve`);
+  const specs = [...source.matchAll(/from\s+["']([./][^"']*)["']/g)].map((m) => m[1]);
+  assert.ok(specs.length > 0, "app.js should import at least one module");
+  for (const raw of specs) {
+    // app.js 本身在根路径，`./x` 就是 `/x`。
+    const url = raw.startsWith("/") ? raw : `/${raw.replace(/^\.\//, "")}`;
+    const res = await fetch(`http://127.0.0.1:${PORT}${url}`);
+    assert.equal(res.status, 200, `import ${raw} must resolve (tried ${url})`);
     assert.match(
       res.headers.get("content-type") || "",
       /javascript/,
-      `import ${spec} must be served as JavaScript, not the HTML shell`
+      `import ${raw} must be served as JavaScript, not the HTML shell`
     );
   }
 });
 
-test("an unknown API path is JSON, never the HTML shell", async (t) => {  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+test("an unknown API path is JSON, never the HTML shell", async (t) => {
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   const res = await fetch(`http://127.0.0.1:${PORT}/v1/me/does-not-exist`);
@@ -180,8 +203,9 @@ test("an unknown API path is JSON, never the HTML shell", async (t) => {  const 
 });
 
 test("source files outside public are never served", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // Note on shape: fetch/URL normalise ".." away before the request is sent, so
@@ -203,8 +227,9 @@ test("source files outside public are never served", async (t) => {
 });
 
 test("SIGTERM stops the process cleanly", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   let stdout = "";
@@ -222,13 +247,14 @@ test("SIGTERM stops the process cleanly", async (t) => {
 });
 
 test("the scheduler can be turned off entirely", async (t) => {
-  const child = start({ CHARM_SCHEDULER: "0", PORT: String(PORT + 1) });
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT, { CHARM_SCHEDULER: "0" });
+  t.after(() => stopChild(child));
 
   let stdout = "";
   child.stdout.on("data", (d) => {
     stdout += d.toString();
   });
-  await waitForPort(PORT + 1);
+  await waitForPort(PORT);
   assert.match(stdout, /scheduler disabled/);
 });

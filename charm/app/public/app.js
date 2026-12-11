@@ -1,4 +1,11 @@
-import { replySegments, shortTime, speakableText, splitSentences } from "/format.js";
+import {
+  replySegments,
+  shortTime,
+  speakableText,
+  splitSentences,
+  pathPrefix as pathPrefixOf,
+  tokenStorageKey,
+} from "./format.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -53,8 +60,18 @@ const gateLine = $("gateLine");
 const mainEl = document.querySelector("main.shell");
 const player = $("player");
 
+/**
+ * 这个页面挂在哪个路径前缀下。
+ *
+ * 计算逻辑在 `format.js` 里（纯函数，有测试覆盖）。这里只做一件事：把浏览器当前的
+ * pathname 喂进去。
+ */
+function pathPrefix() {
+  return pathPrefixOf(window.location.pathname);
+}
+
 function apiBase() {
-  return window.location.origin;
+  return `${window.location.origin}${pathPrefix()}`;
 }
 
 /**
@@ -67,7 +84,7 @@ function apiBase() {
  * Attached only for this origin's own API paths: sending it to any other host
  * would leak the installation's only credential.
  */
-const OWNER_TOKEN_KEY = "charm.ownerToken";
+const OWNER_TOKEN_KEY = tokenStorageKey(window.location.pathname);
 
 function ownerToken() {
   try {

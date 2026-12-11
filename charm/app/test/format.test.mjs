@@ -10,7 +10,10 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { replySegments, shortTime, speakableText, splitSentences } from "../public/format.js";
+import { replySegments, shortTime, speakableText, splitSentences,
+  pathPrefix,
+  tokenStorageKey,
+} from "../public/format.js";
 
 test("sentences split on Chinese and ASCII terminators", () => {
   assert.deepEqual(splitSentences("好的。明天再说！可以吗？"), [
@@ -93,4 +96,49 @@ test("shortTime shows the clock for today and the date for older", () => {
 test("an invalid timestamp renders as empty rather than NaN text", () => {
   assert.equal(shortTime("not a date"), "");
   assert.equal(shortTime(undefined), "");
+});
+
+// ---------- 多人入口：前缀与令牌键 ----------
+
+test("pathPrefix 从不同路径算出前缀", () => {
+  // 根路径必须是空串——现有用户升级后地址不变、令牌键也不变。
+  assert.equal(pathPrefix("/"), "");
+  assert.equal(pathPrefix("/u/alice/"), "/u/alice");
+  assert.equal(pathPrefix("/u/alice"), "/u/alice", "没有结尾斜杠也要对");
+  assert.equal(pathPrefix("/u/alice/index.html"), "/u/alice", "带文件名时取目录");
+  assert.equal(pathPrefix("/u/bob"), "/u/bob");
+});
+
+test("pathPrefix 不会把深度路径截错", () => {
+  // 万一以后前缀更深，也不能退化成根。
+  assert.equal(pathPrefix("/a/b/c/"), "/a/b/c");
+  // 带扩展名的最后一段才当文件名——静态资源就是这么来的。
+  assert.equal(pathPrefix("/u/alice/format.js"), "/u/alice");
+});
+
+test("没有扩展名的最后一段当目录，不当文件", () => {
+  // 这一条是真踩到的：第一版无条件截掉最后一段，`/u/alice`（用户手打时常常不带
+  // 结尾斜杠）被算成 `/u`，于是 apiBase() 指向 `/u`，请求打到别人的实例上。
+  assert.equal(pathPrefix("/u/alice"), "/u/alice");
+  assert.equal(pathPrefix("/d"), "/d", "单段目录也不能被截成根");
+});
+
+test("令牌键在根路径保持原样，带前缀时按人区分", () => {
+  // 这一条是整套多人入口能不能用的关键：localStorage 按 origin 隔离、不看路径。
+  // 键名不带前缀的话，同一个浏览器里先登录 default 再登录 alice，前者会被覆盖，
+  // 用户看到的是「我的数据变成别人的了」。
+  assert.equal(tokenStorageKey("/"), "charm.ownerToken", "根路径沿用旧键名，升级后不用重新登录");
+  assert.equal(tokenStorageKey("/u/alice/"), "charm.ownerToken:/u/alice");
+  assert.equal(tokenStorageKey("/u/bob/"), "charm.ownerToken:/u/bob");
+  assert.notEqual(tokenStorageKey("/u/alice/"), tokenStorageKey("/u/bob/"));
+});
+
+test("两个人令牌键互不相同，同一个人的各种路径写法一致", () => {
+  const alice = new Set([
+    tokenStorageKey("/u/alice/"),
+    tokenStorageKey("/u/alice"),
+    tokenStorageKey("/u/alice/index.html"),
+  ]);
+  assert.equal(alice.size, 1, "同一个人的不同入口写法必须落到同一个键");
+  assert.notEqual(tokenStorageKey("/u/alice/"), tokenStorageKey("/u/alice2/"));
 });

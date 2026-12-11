@@ -20,7 +20,7 @@ import { after, test } from "node:test";
 const { runAs, enterAs, currentSpeaker, runSystem, inSystemContext } = await import(
   "../lib/tenant-context.mjs"
 );
-const { rlsStatements, RLS_TABLES } = await import("../lib/db.mjs");
+const { rlsStatements, RLS_TABLES, assessRlsStatus } = await import("../lib/db.mjs");
 
 // ---------- 上下文：与数据库无关，总是跑 ----------
 
@@ -234,4 +234,46 @@ test("两个请求的上下文互不干扰", async () => {
   const [a, b] = await Promise.all([run("alice"), run("bob")]);
   assert.equal(a, "alice");
   assert.equal(b, "bob");
+});
+
+// ---------- RLS 完整度判断 ----------
+
+test("assessRlsStatus：全套就位判 ready，全新未配判 unconfigured", () => {
+  assert.equal(
+    assessRlsStatus({ forcedTables: RLS_TABLES.length, authFunctions: 2, authReadable: true }).state,
+    "ready"
+  );
+  assert.equal(
+    assessRlsStatus({ forcedTables: 0, authFunctions: 0, authReadable: false }).state,
+    "unconfigured"
+  );
+});
+
+test("assessRlsStatus：任何半套状态都必须判 broken", () => {
+  // 真实踩过的坑 1：应用自己开了 16 张表的 force RLS，却没权限建 BYPASSRLS 函数。
+  const noFns = assessRlsStatus({
+    forcedTables: RLS_TABLES.length,
+    authFunctions: 0,
+    authReadable: false,
+  });
+  assert.equal(noFns.state, "broken");
+  assert.match(noFns.reason, /认证函数/);
+
+  // 真实踩过的坑 2：函数建了，但 charm_auth 缺表的 SELECT 权限（会导致 500）。
+  const noSelect = assessRlsStatus({
+    forcedTables: RLS_TABLES.length,
+    authFunctions: 2,
+    authReadable: false,
+  });
+  assert.equal(noSelect.state, "broken");
+  assert.match(noSelect.reason, /SELECT/);
+
+  // 漏了几张表。
+  const partial = assessRlsStatus({
+    forcedTables: RLS_TABLES.length - 2,
+    authFunctions: 2,
+    authReadable: true,
+  });
+  assert.equal(partial.state, "broken");
+  assert.match(partial.reason, /强制 RLS 表/);
 });
