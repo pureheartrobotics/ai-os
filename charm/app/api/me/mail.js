@@ -53,7 +53,11 @@ export default async function handler(req, res) {
   try {
     // The first time the owner opens this page, bind the mailbox to them so the
     // voice gateway can tell (from a user key alone) that they are the owner.
-    await ensureMailOwner(userKey, auth.identity.email);
+    // Pass the whole identity, not just the email: a self-hosted owner has no
+    // address to compare, and comparing one left the only real user unbound — so
+    // every chat turn answered "I cannot see your mail" while this endpoint was
+    // perfectly healthy.
+    await ensureMailOwner(userKey, auth.identity);
 
     if (req.method === "GET") {
       const summary = await cachedSummary(config);

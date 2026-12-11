@@ -314,13 +314,32 @@ export async function releaseMailOwner(userKey) {
  * only has a user key, so the binding is recorded once here and looked up later
  * by `isMailOwner`.
  */
-export async function ensureMailOwner(userKey, email, env = process.env) {
+export async function ensureMailOwner(userKey, identityOrEmail, env = process.env) {
   const config = mailConfig(env);
-  if (!config.configured || !config.ownerEmail) return false;
-  const who = String(email || "").trim().toLowerCase();
-  if (!who || who !== config.ownerEmail) return false;
+  if (!config.configured) return false;
+
+  // A self-hosted installation has no sign-in, so its owner identity carries no
+  // email — comparing addresses would leave the only real user unbound, and every
+  // turn would then answer "I cannot see your mail" while the mailbox endpoint
+  // itself worked fine. The owner token is the identity this deployment trusts.
+  const identity =
+    typeof identityOrEmail === "object" && identityOrEmail !== null ? identityOrEmail : null;
+  const isOwner = identity?.owner === true;
+
+  const who = String(
+    identity ? identity.email || "" : identityOrEmail || ""
+  ).trim().toLowerCase();
+
+  // The address on record is what gets stored; when the identity has none, the
+  // configured owner address stands in, since that is the mailbox being bound.
+  const bound = who || config.ownerEmail;
+  if (!isOwner) {
+    if (!config.ownerEmail) return false;
+    if (!bound || bound !== config.ownerEmail) return false;
+  }
+
   if (!(await isMailOwner(userKey))) {
-    await claimMailOwner(userKey, who);
+    await claimMailOwner(userKey, bound || config.ownerEmail);
   }
   return true;
 }
