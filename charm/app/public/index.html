@@ -10,6 +10,10 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>D老师</title>
+    <!-- Without this every load logs a 404 for /favicon.ico, and that steady
+         noise in the console is exactly where a real failed request hides. -->
+    <link rel="icon" href="/mascot.webp" type="image/webp" />
+    <link rel="apple-touch-icon" href="/mascot.webp" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/styles.css?v=20261211a" />
     <link rel="preload" as="image" href="/mascot.webp" type="image/webp" />
@@ -270,6 +274,10 @@
     </main>
 
     <audio id="player" preload="auto"></audio>
-    <script src="/app.js?v=20261211a" type="module"></script>
+    <!-- Bump the version whenever app.js changes. The server sends no-cache +
+         ETag so it would revalidate anyway, but a proxy or a browser that
+         honours a stale entry would leave someone running an old script — and
+         that failure looks exactly like "the fix doesn't work". -->
+    <script src="/app.js?v=20261211b" type="module"></script>
   </body>
 </html>
