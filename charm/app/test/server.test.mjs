@@ -19,7 +19,17 @@ const APP = path.join(here, "..");
 const SERVER = path.join(APP, "server.mjs");
 
 const dir = await mkdtemp(path.join(tmpdir(), "charm-server-"));
-const PORT = 18801;
+let nextPort = 18801;
+function allocPort() {
+  return nextPort++;
+}
+
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGKILL");
+  await exited;
+}
 
 after(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -39,13 +49,13 @@ async function waitForPort(port, ms = 15000) {
   throw new Error(`port ${port} never became ready`);
 }
 
-function start(overrides = {}) {
+function start(port, overrides = {}) {
   return spawn(process.execPath, [SERVER], {
     cwd: APP,
     env: {
       ...process.env,
       CHARM_PGLITE_DIR: dir,
-      PORT: String(PORT),
+      PORT: String(port),
       HOST: "127.0.0.1",
       CHARM_ACCESS_LOG: "0",
       // Long interval: these tests must not depend on a tick happening.
@@ -57,8 +67,9 @@ function start(overrides = {}) {
 }
 
 test("serves the shared route table and static assets", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // A handler route. Unauthenticated now refuses: the long-running server must
@@ -85,8 +96,9 @@ test("serves the shared route table and static assets", async (t) => {
 });
 
 test("a raw request with a literal .. cannot escape the public directory", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // Two layers guard this, and the test asserts the outcome rather than which
@@ -119,8 +131,9 @@ test("a raw request with a literal .. cannot escape the public directory", async
 });
 
 test("a missing asset is 404, not the HTML shell", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // The SPA fallback is right for a client route but fatal for a module: a
@@ -146,8 +159,9 @@ test("a missing asset is 404, not the HTML shell", async (t) => {
 });
 
 test("the page's own module imports all resolve", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // app.js is ES modules loaded by the browser, so a wrong or forgotten import
@@ -176,8 +190,10 @@ test("the page's own module imports all resolve", async (t) => {
   }
 });
 
-test("an unknown API path is JSON, never the HTML shell", async (t) => {  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+test("an unknown API path is JSON, never the HTML shell", async (t) => {
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   const res = await fetch(`http://127.0.0.1:${PORT}/v1/me/does-not-exist`);
@@ -187,8 +203,9 @@ test("an unknown API path is JSON, never the HTML shell", async (t) => {  const 
 });
 
 test("source files outside public are never served", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   // Note on shape: fetch/URL normalise ".." away before the request is sent, so
@@ -210,8 +227,9 @@ test("source files outside public are never served", async (t) => {
 });
 
 test("SIGTERM stops the process cleanly", async (t) => {
-  const child = start();
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT);
+  t.after(() => stopChild(child));
   await waitForPort(PORT);
 
   let stdout = "";
@@ -229,13 +247,14 @@ test("SIGTERM stops the process cleanly", async (t) => {
 });
 
 test("the scheduler can be turned off entirely", async (t) => {
-  const child = start({ CHARM_SCHEDULER: "0", PORT: String(PORT + 1) });
-  t.after(() => child.kill("SIGKILL"));
+  const PORT = allocPort();
+  const child = start(PORT, { CHARM_SCHEDULER: "0" });
+  t.after(() => stopChild(child));
 
   let stdout = "";
   child.stdout.on("data", (d) => {
     stdout += d.toString();
   });
-  await waitForPort(PORT + 1);
+  await waitForPort(PORT);
   assert.match(stdout, /scheduler disabled/);
 });
