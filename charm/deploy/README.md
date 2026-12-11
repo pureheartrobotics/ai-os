@@ -219,6 +219,43 @@ sudo -u charm CHARM_WATCHDOG_DRY_RUN=1 "$NODE_BIN" /usr/local/bin/charm-watchdog
 node charm/deploy/test-watchdog.mjs
 ```
 
+### 6.1 看守看守者
+
+watchdog 靠 cron 启动，它最大的弱点就是它自己：cron 停了、条目被改坏、脚本崩了，
+它就不再检查任何东西，而那段时间里一切看起来都正常。**一个从不运行的守护检查比没有
+更糟**，因为它让人以为有人在看。
+
+所以两边互相看着：
+
+| 方向 | 谁看谁 | 怎么知道 |
+| --- | --- | --- |
+| 正常 | watchdog 读服务 `/health` | 发现问题发信 |
+| 反向 | 服务读 watchdog 的状态文件 | 太久没跑就自己发信 |
+
+watchdog 每轮（无论健康与否）把 `lastRunAt` 写进 `/var/backups/charm/watchdog.json`，
+`charm-server` 每个调度 tick 读一次，超过 20 分钟没动就发信「Charm 自检已停止」，
+并在恢复后发「Charm 自检恢复运行」。持续停摆每 6 小时重提一次。
+
+不会互等死锁：watchdog 读的是 HTTP 接口，服务读的是一个 JSON 文件。
+
+判定上的几个刻意选择：
+
+- **状态文件不存在 = 健康**。托管形态没有 watchdog，报成故障等于每次部署都不停发信。
+- **文件内容坏了 = 健康**。可能只是写到一半；误报会训练人忽略告警。
+- **不并进 `/health` 的 `ok`**。watchdog 恢复后第一次探测会发现自己文件过期，
+  算进 `ok` 就会把一份关于自己的诊断记成「charm-server 异常」。字段照常输出，供人看。
+
+手动模拟一次：
+
+```bash
+# 把运行时间调旧，等一个 tick
+sudo python3 -c "
+import json; p='/var/backups/charm/watchdog.json'
+d=json.load(open(p)); d['lastRunAt']=0; json.dump(d,open(p,'w'))"
+sleep 35
+sudo journalctl -u charm-server -n 20 | grep self-watch   # → self-watch: stale
+```
+
 ## 7. 观测
 
 服务每 `CHARM_METRICS_INTERVAL_MS`（默认 60 秒）往 journald 打一行 JSON，也能按需拉取。
