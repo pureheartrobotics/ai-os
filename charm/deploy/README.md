@@ -154,11 +154,20 @@ charm/deploy/test-backup.sh
 旧文件按天数清理。之后每月挑一份 dump 恢复到临时库再验一次真实链路：
 
 ```bash
-createdb charm_restore_check
-pg_restore -d charm_restore_check /var/backups/charm/charm-<日期>.dump
-psql -d charm_restore_check -c 'select count(*) from charm_profile'
-dropdb charm_restore_check
+# 注意：dump 是 600、属主 charm，postgres 用户读不到。直接 pg_restore 会报
+# "Permission denied"——那条错误看起来像备份坏了，实际只是权限。先复制一份可读的。
+LATEST=$(sudo ls -t /var/backups/charm/*.dump | head -1)
+sudo cp "$LATEST" /tmp/restore_probe.dump && sudo chmod 644 /tmp/restore_probe.dump
+
+sudo -u postgres createdb charm_restore_check
+sudo -u postgres pg_restore -d charm_restore_check /tmp/restore_probe.dump
+sudo -u postgres psql -d charm_restore_check -c 'select count(*) from charm_profile'
+sudo -u postgres dropdb charm_restore_check
+sudo rm -f /tmp/restore_probe.dump
 ```
+
+这条演练我实际跑过一次（2026-12-11）：恢复出 2 profiles / 12 messages / 3 reminders，
+与线上一致。**没有演练过的备份不算备份。**
 
 ## 6. 守护检查（watchdog）
 
@@ -256,7 +265,80 @@ sleep 35
 sudo journalctl -u charm-server -n 20 | grep self-watch   # → self-watch: stale
 ```
 
-## 7. 观测
+## 7. 早晨播报
+
+不用等用户开口，每天早上把今天的安排说一遍。这是「助理」和「问答框」的分界线。
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `CHARM_BRIEFING_TIME` | `07:30` | 用户本地时区的播报时间（受 `CHARM_TZ_OFFSET_MINUTES` 影响） |
+| `CHARM_BRIEFING` | 开 | 设 `0` 关闭 |
+| `CHARM_BRIEFING_EMAIL` | 开 | 设 `0` 只写发件箱，不寄邮件 |
+| `CHARM_BRIEFING_WEEKENDS` | 关 | 默认周末不播报；设 `1` 则周末照常 |
+| `CHARM_BRIEFING_ONLY_WITH_EVENTS` | 开 | 默认只在当天有日程或提醒时播报；设 `0` 则空日子也说 |
+
+内容来自已有数据，全部是确定性的：
+
+- 今天的日程（定时在前，全天单独说）
+- 今天还没到点的提醒
+- 未读邮件数量
+
+**刻意不调用模型。** 播报的可靠性比措辞重要：一次超时或额度用尽就等于今天没播报，
+而用户看到的只是「今天它没说话」。模板由确定性数据拼出来，不花钱、不失败、没有延迟。
+
+**措辞按日期变化，但不用随机数。** 每天固定几句说法（「今天有3个安排」/「今天安排了
+3件事」/「今天要处理3件事」……），用日期做种子挑一句。这样每天读起来不完全是同一个
+句式，但同一天永远得到同一句——补发窗口里可能重试（一次 SMTP 抖动就会重来一轮），
+随机数会让同一天说两遍不一样的话，也没法写测试。多样化只改说法，不改事实：几个安排、
+哪几条提醒、多少未读，每天一致。
+
+**两条通道，缺一不可。** 发件箱是拉取式的——早上七点半没人开着网页，那条播报就会在
+四小时后无声过期。所以同时寄一封邮件：邮件是唯一能送到不在线的人手上的通道。邮件发
+不出去不算失败，发件箱里那条还在。
+
+邮件**按收件地址去重**，不按 workspace。真机上第一次播报寄了两封到同一个邮箱——库里
+有两个 workspace（一个是早期测试留下的），而邮件发给的是配置里那个地址。收件人是人，
+不是 workspace，同一个人不该收到两遍「早上好」。
+
+未读数超过 50 就不念了。「邮箱有 2024 封未读」是多年积压，不是今天的信号；每天念同
+一个大数字只会让整条播报被忽略。
+
+三个设计约束：
+
+1. **一人一天一条。** 由 `charm_briefings` 表的主键 `(user_key, day)` 保证。调度器每
+   30 秒问一次，靠的是那个原子插入，而不是「先查后插」——后者在重复调用下会发两条。
+2. **迟到会补，但不会补到下午。** 07:30 服务器可能在重启，所以之后四小时内仍会补发；
+   超过就放弃今天。十二点说「早上好，今天有两个安排」很奇怪。
+3. **没有安排的日子不播报。** 早上把人叫起来说「今天没有日程安排」，是这条链路最没
+   价值的一种输出。判据是「当天有日程或提醒」——未读邮件不算，它没有时间点，单独一封
+   「你有 3 封未读」撑不起一条早安。
+
+   代价要说清楚：名额在判断之前就占掉了，所以如果日历订阅九点才同步出今天的会议，
+   今天不会补播。这是刻意的取舍——那条会议自己的提醒仍会按时响，而中午突然收到一封
+   「早上好，今天三点有会」更奇怪。
+
+4. **周末不播报。** 周末早上多数人不想起床就被念一遍日程。这是开关不是硬编码，因为
+   「周末」对有些人反而更忙——`CHARM_BRIEFING_WEEKENDS=1` 可以打开。
+
+星期几**按用户时区算**，不按 UTC。北京周一 07:00 在 UTC 里还是周日 23:00，按 UTC 判断
+会把周一早上当成周末而静默——这类错误只在特定时段出现，很难被注意到。
+
+播报和提醒共用 `charm_reminder_outbox`，用 `kind` 区分：提醒会念成「提醒你：…」，
+播报原样念出来。播报在发件箱里留 4 小时（提醒只有 30 分钟）——人可能九点才打开网页。
+
+验证播报确实会到（把时间设成刚刚过去）：
+
+```bash
+CHARM_BRIEFING_TIME=$(TZ=Asia/Shanghai date -d '-10 min' +%H:%M) \
+  PORT=18990 CHARM_PGLITE_DIR=/tmp/briefing-probe node server.mjs
+# 日志里应出现：briefing queued for owner_...
+
+curl -s -H "Authorization: Bearer $CHARM_OWNER_TOKEN" \
+  http://127.0.0.1:18990/v1/me/reminders/announcements | jq '.announcements[0]'
+# → { "kind": "briefing", "text": "早上好。今天有1个安排：…" }
+```
+
+## 8. 观测
 
 服务每 `CHARM_METRICS_INTERVAL_MS`（默认 60 秒）往 journald 打一行 JSON，也能按需拉取。
 
@@ -288,19 +370,20 @@ curl -s -H "x-charm-internal: $CHARM_INTERNAL_TOKEN" \
 
 `CHARM_METRICS_INTERVAL_MS=0` 可关掉周期日志；内部端点仍然可用。
 
-## 8. 常驻服务多了什么
+## 9. 常驻服务多了什么
 
 | 能力 | 无服务器 | 本部署 |
 | --- | --- | --- |
 | 单次调用上限 | 60 秒 | 无（仍受各模型调用自己的超时约束） |
 | 提醒 | 设备在线才响 | 调度器每 30s 扫描，写进发件箱；网页与网关各自领取 |
+| 早晨播报 | 做不到（没有常驻进程） | 每天定点由调度器排一条，一人一天一条 |
 | 超时重试 | 超时后不再盲目重试（会顶到 60s） | 同一策略，但现在可以把 `CHARM_CHAT_TIMEOUT_MS` 放宽 |
 | 连接 | 每次新进程 | 复用 Postgres 连接池 |
 
 调度器与网关**都**能领取提醒，且都是 compare-and-swap，所以同时运行不会重复播报——
 测试 `charm/app/test/reminder-outbox.test.mjs` 专门覆盖了这个竞争。
 
-## 9. 与托管形态并存
+## 10. 与托管形态并存
 
 `charm/app/api/**` 原样保留了无服务器入口。两套可以同时跑（各自连自己的库，或共用同一个
 Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）。
@@ -308,7 +391,7 @@ Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）
 不要两套都连同一个库又都开调度器又都开网关——虽然领取是原子的不会重复播报，但会在审计里
 留下两倍的扫描痕迹，排查时容易误判。
 
-## 10. 回滚
+## 11. 回滚
 
 服务挂了就把 Caddy 指回托管域名，或直接 `systemctl stop charm-server`。
 数据在 Postgres 里，与托管形态的 `DATABASE_URL` 是同一套 schema，可以互导。

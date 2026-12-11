@@ -24,6 +24,14 @@ import { attachBriefToAnnouncement, wantsBrief } from "./reminder-brief.mjs";
 
 /** How long an announcement waits for a client before it is dropped as stale. */
 export const ANNOUNCEMENT_TTL_MS = 30 * 60 * 1000;
+/**
+ * 播报留得比提醒久。
+ *
+ * 提醒 30 分钟就过期是对的：迟到半小时的「该开会了」已经没有用。但播报相反——
+ * 早上七点半排进去，人可能九点才打开网页。让它半小时就消失，等于「今天没播报」。
+ * 所以按「播报还是提醒」分别过期，而不是统一一个数字。
+ */
+export const BRIEFING_TTL_MS = 4 * 60 * 60 * 1000;
 /** Announcements kept per user, so a dead client cannot grow the table. */
 export const MAX_ANNOUNCEMENTS_PER_USER = 20;
 
@@ -57,11 +65,11 @@ function announcementId() {
 }
 
 /** Record one claimed reminder so a client can pick it up exactly once. */
-export async function enqueueAnnouncement(userKey, reminder) {
+export async function enqueueAnnouncement(userKey, reminder, { kind = "reminder" } = {}) {
   const id = announcementId();
   await sql(
-    `insert into charm_reminder_outbox (id, user_key, reminder_id, text, due_at, repeat_label)
-     values ($1, $2, $3, $4, $5, $6)`,
+    `insert into charm_reminder_outbox (id, user_key, reminder_id, text, due_at, repeat_label, kind)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
     [
       id,
       userKey,
@@ -69,9 +77,45 @@ export async function enqueueAnnouncement(userKey, reminder) {
       String(reminder.text || "").slice(0, 500),
       reminder.dueAt || null,
       reminder.repeatLabel || "",
+      kind === "briefing" ? "briefing" : "reminder",
     ]
   );
   return id;
+}
+
+/**
+ * 早晨播报的入队口。
+ *
+ * 走同一张发件箱，因为网页和网关已经在那里等消息了——新开一条通道意味着两个客户端
+ * 各写一遍领取逻辑，而它们迟早会不一致。`kind` 让客户端知道该说「提醒你：…」还是
+ * 直接把这句话说出来。
+ *
+ * `reminder_id` 对播报没有意义（它不是一条提醒），留空字符串：这一列不可为空，
+ * 但也没有外键约束，塞一个假 id 比放宽约束更省事。
+ */
+export async function enqueueBriefing(userKey, text) {
+  return enqueueAnnouncement(
+    userKey,
+    { id: "", text, dueAt: null, repeatLabel: "" },
+    { kind: "briefing" }
+  );
+}
+
+/**
+ * Drop announcements that have aged out.
+ *
+ * Exported because the briefing path writes to the same outbox and must not leave
+ * its rows there forever just because no reminder happened to be due.
+ */
+export async function pruneOutbox({ now = new Date() } = {}) {
+  const reminderCutoff = new Date(now.getTime() - ANNOUNCEMENT_TTL_MS).toISOString();
+  const briefingCutoff = new Date(now.getTime() - BRIEFING_TTL_MS).toISOString();
+  await sql(
+    `delete from charm_reminder_outbox
+     where (kind = 'briefing' and created_at < $1)
+        or (kind <> 'briefing' and created_at < $2)`,
+    [briefingCutoff, reminderCutoff]
+  ).catch(() => {});
 }
 
 /**
@@ -104,24 +148,27 @@ export async function scanAndEnqueue({ now = new Date(), offsetMinutes = 480, li
 
   recordRemindersQueued(queued.length);
   if (queued.length > 0) {
-    // Prune what has aged out; cheap, and keeps the table from being a log.
-    const cutoff = new Date(now.getTime() - ANNOUNCEMENT_TTL_MS).toISOString();
-    await sql("delete from charm_reminder_outbox where created_at < $1", [cutoff]).catch(() => {});
+    await pruneOutbox({ now });
   }
   return { users: users.length, queued };
 }
 
 /** Announcements for one user, newest first. Does not mark them delivered. */
 export async function listAnnouncements(userKey, { limit = MAX_ANNOUNCEMENTS_PER_USER } = {}) {
-  const cutoff = new Date(Date.now() - ANNOUNCEMENT_TTL_MS).toISOString();
+  // 用两个不同的过期时间：提醒 30 分钟，播报 4 小时。一条 SQL 里按 kind 分别判断，
+  // 这样「早上七点半的播报九点还能看到」不需要额外的清理逻辑。
+  const cutoff = new Date(Date.now() - BRIEFING_TTL_MS).toISOString();
+  const reminderCutoff = new Date(Date.now() - ANNOUNCEMENT_TTL_MS).toISOString();
   const rows = await sql(
     `select id, reminder_id, text, due_at, repeat_label, delivered_at, created_at,
-            brief, brief_status
+            brief, brief_status, kind
      from charm_reminder_outbox
-     where user_key = $1 and created_at >= $2
+     where user_key = $1
+       and created_at >= $2
+       and (kind = 'briefing' or created_at >= $3)
      order by created_at desc
-     limit $3`,
-    [userKey, cutoff, limit]
+     limit $4`,
+    [userKey, cutoff, reminderCutoff, limit]
   );
   return rows.map((row) => ({
     id: row.id,
@@ -131,6 +178,9 @@ export async function listAnnouncements(userKey, { limit = MAX_ANNOUNCEMENTS_PER
     repeat_label: row.repeat_label || "",
     delivered: Boolean(row.delivered_at),
     created_at: row.created_at,
+    // 'briefing' means: say this sentence as it stands, do not prefix it with
+    // "提醒你". The two share a table but must not share a delivery voice.
+    kind: row.kind === "briefing" ? "briefing" : "reminder",
     // The brief is filled in after the alert is queued, so it can legitimately
     // arrive after `delivered` is true. The client shows it when it appears
     // rather than treating delivery as the end of the announcement.
@@ -191,7 +241,7 @@ export async function claimAnnouncementsForSpeech(
        limit $2
      )
      and delivered_at is null
-     returning id, reminder_id, text, due_at, repeat_label, brief, brief_status`,
+     returning id, reminder_id, text, due_at, repeat_label, brief, brief_status, kind`,
     [userKey, limit]
   );
 
@@ -201,6 +251,7 @@ export async function claimAnnouncementsForSpeech(
     text: row.text,
     dueAt: row.due_at,
     repeatLabel: row.repeat_label || "",
+    kind: row.kind === "briefing" ? "briefing" : "reminder",
     // The brief is looked up in the background, so it is often still generating
     // when the reminder is claimed. The caller speaks the reminder first and may
     // poll `briefForAnnouncement` for the detail rather than waiting here.

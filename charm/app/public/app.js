@@ -41,6 +41,7 @@ const sentBox = $("sentBox");
 const sentList = $("sentList");
 const pairBtn = $("pairBtn");
 const pairLine = $("pairLine");
+const pairCodeLine = $("pairCodeLine");
 const deviceList = $("deviceList");
 const ownerTokenInput = $("ownerTokenInput");
 const ownerTokenBtn = $("ownerTokenBtn");
@@ -996,8 +997,13 @@ async function revokeDeviceToken(id, btn) {
 
 pairBtn?.addEventListener("click", async () => {
   pairBtn.disabled = true;
-  pairLine.textContent = "配对码：生成中…";
-  pairLine.className = "health";
+  // 配对码写在独立的元素里：refreshDevices() 会持续改写 #pairLine，共用一行时
+  // 刚显示的码会被它冲掉（实测：页面刚加载就点，码会变回「还没有配对过设备」）。
+  if (pairCodeLine) {
+    pairCodeLine.hidden = false;
+    pairCodeLine.textContent = "配对码：生成中…";
+    pairCodeLine.className = "health";
+  }
   try {
     const res = await fetch(`${apiBase()}/v1/me/devices`, {
       method: "POST",
@@ -1009,11 +1015,13 @@ pairBtn?.addEventListener("click", async () => {
     const minutes = Math.round((data.ttl_ms || 0) / 60000);
     // The code is shown once and never stored, so it must be readable, not
     // selectable-only: a pocket device has to have it typed in by hand.
-    pairLine.textContent = `配对码 ${data.code}（${minutes} 分钟内有效，只显示这一次）`;
-    pairLine.className = "health ok";
+    const target = pairCodeLine || pairLine;
+    target.textContent = `配对码 ${data.code}（${minutes} 分钟内有效，只显示这一次）`;
+    target.className = "health ok";
   } catch (err) {
-    pairLine.textContent = `配对码：${err.message || err}`;
-    pairLine.className = "health bad";
+    const target = pairCodeLine || pairLine;
+    target.textContent = `配对码：${err.message || err}`;
+    target.className = "health bad";
   } finally {
     pairBtn.disabled = false;
   }
@@ -1051,10 +1059,14 @@ async function pollAnnouncements() {
       dueList.append(li);
     }
 
+    // A briefing and a reminder share this outbox but must not share a voice: the
+    // briefing is already a complete sentence, so prefixing it with "提醒：" would
+    // read as "reminder: good morning. you have two things today."
+    const spoken = fresh.map((a) => (a.kind === "briefing" ? a.text : `提醒：${a.text}`)).join("；");
     setMood("speaking", "在说");
-    statusEl.textContent = "到点了";
+    statusEl.textContent = fresh.some((a) => a.kind === "briefing") ? "早上好" : "到点了";
     replyEl.textContent = fresh.map((a) => a.text).join("；");
-    await speak(`提醒：${fresh.map((a) => a.text).join("；")}`);
+    await speak(spoken);
 
     // Acknowledge after speaking, so a failure to speak leaves it queued.
     await fetch(`${apiBase()}/v1/me/reminders/announcements`, {

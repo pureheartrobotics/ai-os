@@ -69,6 +69,42 @@ test("splitter breaks very long runs without punctuation", () => {
   assert.ok(out.every((piece) => piece.length <= 10));
 });
 
+test("第一句在逗号处先开口，不必等整句写完", () => {
+  // 第一声的延迟取决于「第一整句要多久写完」。模型常写「你好，我看了下，今天没有
+  // 特别安排。」——等句号才合成，用户就白等那半秒。
+  const s = new SentenceSplitter();
+  const out = s.push("你好，我看了下，今天没有特别安排。");
+  // 在某个逗号处切开就对了：第一块不该是整句。
+  assert.notEqual(out[0], "你好，我看了下，今天没有特别安排。", "第一块不该是整句");
+  assert.ok(out[0].endsWith("，"), `第一块应当在逗号处结束：${JSON.stringify(out[0])}`);
+  assert.ok(out[0].length <= 10, `第一块应当足够短才能早开口：${out[0].length} 字`);
+  assert.equal(out.join(""), "你好，我看了下，今天没有特别安排。", "切开后拼回去应当完整");
+});
+
+test("第一句太短时不在逗号处切，否则接得很突兀", () => {
+  // 「好，」「嗯，」这种切开会让听感断裂，不如等长一点再断。
+  const s = new SentenceSplitter();
+  const out = s.push("好，今天有两件事要说。");
+  assert.equal(out[0], "好，今天有两件事要说。", "3 字以内的开头不该单独成句");
+});
+
+test("长句在顿号处切，不把词切断", () => {
+  // 原来只找逗号「，」，而中文列举用顿号「、」，于是
+  // 「两点开会、三点喝咖啡、四点交报告」被硬切成「三点喝咖」+「啡、四点交报告」。
+  const s = new SentenceSplitter({ maxChars: 12 });
+  const out = s.push("最近记着的几件事都在明天下午：两点开会、三点喝咖啡、四点交报告。");
+  const joined = out.join("|");
+  assert.ok(!joined.includes("喝咖|"), `不该在词中间断开：${joined}`);
+  assert.ok(out.some((p) => p.endsWith("、")), `应当在顿号处断开：${joined}`);
+});
+
+test("没有任何标点时仍然遵守字数十限", () => {
+  // 曾经把「没有标点就继续等」写进循环，结果无标点的长串一直不切，直接突破上限。
+  const s = new SentenceSplitter({ minChars: 2, maxChars: 8 });
+  const out = s.push("字".repeat(20));
+  assert.ok(out.every((p) => p.length <= 8), `超出上限：${out.map((p) => p.length)}`);
+});
+
 test("action filter strips machine markers across chunk boundaries", () => {
   const f = new ActionFilter();
   assert.equal(f.push("好的。"), "好的。");

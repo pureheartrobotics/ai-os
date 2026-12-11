@@ -4,6 +4,7 @@ import { EnergyVad } from "./vad.mjs";
 import { createEchoCanceller } from "./aec.mjs";
 import {
   AudioPacer,
+  approvalPrompt,
   clarificationLine,
   completionReply,
   confirmationLine,
@@ -160,15 +161,16 @@ async function handleTurn(ws, session, userKey, transcript) {
   const gen = session.abortGen;
   let full = "";
 
-  sendJson(ws, { session_id, type: "tts", state: "start" });
+  sendJson(ws, { session_id: session.id, type: "tts", state: "start" });
 
-  const chain = { promise: Promise.resolve() };
+  // 整轮共用一个播放器：句子一到就排进合成队列，下一句的 TTS 与当前句的播放重叠。
+  // 原来每句单独 speakChunks()，等于强制串行——实测整段 12.8 秒里有 4 秒是干等。
+  const speaker = createSpeaker(ws, session);
   const enqueue = (sentence) => {
     spoken.push(sentence);
-    chain.promise = chain.promise
-      .then(() => speakChunks(ws, session, [sentence]))
-      .catch((e) => log("tts", e.message));
+    speaker.push(sentence);
   };
+  const drain = () => speaker.done;
 
   try {
     for await (const delta of streamChat(messages, {
@@ -191,7 +193,8 @@ async function handleTurn(ws, session, userKey, transcript) {
       for (const sentence of splitter.flush()) enqueue(sentence);
       if (!spoken.length) enqueue("好的。");
     }
-    await chain.promise;
+    speaker.close();
+    await drain();
 
     const { actions } = extractActions(full);
     if (actions.length && session.abortGen === gen) {
@@ -212,9 +215,9 @@ async function handleTurn(ws, session, userKey, transcript) {
           ]);
         } else if ((queued?.pending_approvals || []).length) {
           log("queued approval", actions[0].summary);
-          await speakChunks(ws, session, [
-            `这条要你确认一下：${actions[0].summary}。说「确认」我就记下。`,
-          ]);
+          // 用 spokenAction 而不是 summary：后者是给审批列表看的，
+          // `提醒：开会 (明天早上八点  )` 念出来像机器。
+          await speakChunks(ws, session, [approvalPrompt(actions)]);
         }
       } catch (e) {
         log("actions", e.message);
@@ -229,6 +232,12 @@ async function handleTurn(ws, session, userKey, transcript) {
 
   if (session.abortGen === gen) {
     sendJson(ws, { session_id, type: "tts", state: "stop" });
+    // 这一轮播完了，把没用掉的回声参考丢掉。
+    //
+    // 参考队列靠「每来一帧麦克风数据就消一帧」推进；按键说话时设备在上行结束就
+    // 停了，队列里会一直压着剩下的旧音频。下一轮用户开口，AEC 拿上一轮的声音当
+    // 参考，把用户的话削成碎片。实测「确认」→「去。」、一整句→「这个。」。
+    session.aec?.flushReference?.();
   }
 }
 
@@ -305,33 +314,126 @@ export { extractActions, ACTION_RE };
 
 const encoder = createDownlinkEncoder();
 
-async function speakChunks(ws, session, sentences) {
-  for (const sentence of sentences) {
-    if (session.aborted) return;
-    sendJson(ws, { session_id: session.id, type: "tts", state: "sentence_start", text: sentence });
-    let pcm;
-    try {
-      pcm = await synthesizePcm(sentence, {
-        apiKey: DEEPSEEK_API_KEY,
-        voiceId: VOICE_ID,
-        base: DEEPSEEK_BASE,
+/**
+ * 边说边合成：让下一句的 TTS 与当前句的播放重叠。
+ *
+ * 原来的做法是「合成 → 播完 → 再合成下一句」，于是每句话的开头都白白等一次
+ * 约 1 秒的合成往返。实测整段回答 12.8 秒里有 4 秒花在这种等待上。
+ *
+ * 现在句子一到达就开始合成（最多 2 句并行），播放按顺序取已合成好的那一句。
+ * 合成（约 1 秒）远快于一句 24 字音频的播放时长，所以取的时候通常已经好了。
+ */
+function createSpeaker(ws, session, { maxInflight = 2 } = {}) {
+  const gen = session.abortGen;
+  const stop = () => session.abortGen !== gen || session.aborted;
+  const items = []; // { text, promise, settled, result }
+  let closed = false;
+  let wakeUp = null;
+  let stopped = false;
+
+  const notify = () => {
+    const w = wakeUp;
+    wakeUp = null;
+    if (w) w();
+  };
+
+  const synth = (text) =>
+    synthesizePcm(text, { apiKey: DEEPSEEK_API_KEY, voiceId: VOICE_ID, base: DEEPSEEK_BASE })
+      .then((pcm) => ({ ok: true, pcm, text }))
+      .catch((e) => ({ ok: false, error: e, text }));
+
+  const schedule = () => {
+    let running = items.filter((i) => i.promise && !i.settled).length;
+    for (const item of items) {
+      if (running >= maxInflight) break;
+      if (item.promise) continue;
+      item.promise = synth(item.text).then((r) => {
+        item.settled = true;
+        item.result = r;
+        notify();
+        return r;
       });
-    } catch (e) {
-      log("tts failed", e.message);
-      continue;
+      running += 1;
     }
-    const pcm16k = resamplePcm16(pcm, 24000, 16000);
+  };
+
+  const play = async (result) => {
+    const pcm16k = resamplePcm16(result.pcm, 24000, 16000);
     const pcm24k = resamplePcm16(pcm16k, 16000, 24000);
-    rememberSpoken(session.spokenLog, sentence);
-    // Full duplex: tell the canceller what the speaker is about to play.
-    session.aec?.pushReference(pcm16k);
-    // Pace in real time so the reference and the mic stay aligned, and stop
-    // instantly if the user starts talking over us.
-    const gen = session.abortGen;
-    await session.pacer.play(encoder.frames(pcm24k), {
-      shouldStop: () => session.abortGen !== gen,
+    rememberSpoken(session.spokenLog, result.text);
+
+    // 回声参考必须**逐帧**喂，和实际播放同节奏。
+    //
+    // 原来是一次性把整句 pushReference 进去，而 pacer 是每 60ms 播一帧。于是参考
+    // 队列里始终压着「还没播到的未来音频」：设备没有持续上行时它一直不清，下一轮
+    // 用户说话，AEC 拿上一轮的旧音频去对消，把用户的话削成碎片——实测「确认」变成
+    // 「去。」，一长句变成「这个。」。改成一帧一帧喂，参考和播放就对齐了。
+    const frameList = Array.from(encoder.frames(pcm24k));
+    const frameSamples16k = Math.round((pcm16k.length / frameList.length) || 0);
+    const g = session.abortGen;
+    await session.pacer.play(frameList, {
+      shouldStop: () => session.abortGen !== g,
+      onFrame: (i) => {
+        if (!session.aec) return;
+        const from = i * frameSamples16k;
+        const to = Math.min(from + frameSamples16k, pcm16k.length);
+        if (to > from) session.aec.pushReference(pcm16k.subarray(from, to));
+      },
     });
-  }
+  };
+
+  const loop = async () => {
+    while (true) {
+      if (stop()) return;
+      if (!items.length) {
+        if (closed) return;
+        await new Promise((resolve) => {
+          wakeUp = resolve;
+        });
+        continue;
+      }
+      const item = items[0];
+      if (!item.promise) schedule();
+      const result = await item.promise;
+      items.shift();
+      // A finished item frees a slot, so the next sentence can start synthesizing
+      // while this one is still playing.
+      schedule();
+      if (stop()) return;
+      if (!result.ok) {
+        log("tts failed", result.error?.message || "unknown");
+        continue;
+      }
+      // 文本在真正播报时才下发：让字幕和声音对齐，而不是提前 1 秒出现在屏幕上。
+      sendJson(ws, { session_id: session.id, type: "tts", state: "sentence_start", text: result.text });
+      await play(result);
+    }
+  };
+
+  return {
+    push(text) {
+      if (stopped || !text) return;
+      items.push({ text, promise: null, settled: false, result: null });
+      schedule();
+      notify();
+    },
+    close() {
+      closed = true;
+      notify();
+    },
+    abort() {
+      stopped = true;
+      notify();
+    },
+    done: loop(),
+  };
+}
+
+async function speakChunks(ws, session, sentences) {
+  const speaker = createSpeaker(ws, session);
+  for (const sentence of sentences) speaker.push(sentence);
+  speaker.close();
+  await speaker.done;
 }
 
 
@@ -591,27 +693,42 @@ async function announceDueReminders(ws, session) {
     for (const reminder of due) {
       if (session.abortGen !== gen) break;
 
+      const isBriefing = reminder.kind === "briefing";
+
       // Record it before speaking: the user often answers while we are still
       // talking, and if this were set afterwards that answer would be lost.
       // Only the most recent one is kept — a stack of open questions is worse.
-      session.openReminder = {
-        id: reminder.id,
-        text: String(reminder.text || ""),
-        repeatLabel: reminder.repeatLabel || "",
-        at: Date.now(),
-      };
+      //
+      // 播报不登记：它没有 id（不是一条提醒），也不会有人对它说「做完了」。
+      // 登记进去会让下一句话被当成对播报的回答。
+      if (!isBriefing) {
+        session.openReminder = {
+          id: reminder.id,
+          text: String(reminder.text || ""),
+          repeatLabel: reminder.repeatLabel || "",
+          at: Date.now(),
+        };
+      }
 
       // speakChunks sends sentence_start itself; sending it here too would
       // duplicate the subtitle and synthesise the audio twice.
-      const line = `提醒你：${String(reminder.text || "").slice(0, 120)}`;
+      //
+      // 播报本身已经是一句完整的话（「早上好。今天有两个安排…」），再加「提醒你：」
+      // 会变成「提醒你：早上好」。两者共用发件箱，但说话的口气必须分开。
+      const line = isBriefing
+        ? String(reminder.text || "").slice(0, 300)
+        : `提醒你：${String(reminder.text || "").slice(0, 120)}`;
       await speakChunks(ws, session, [line]);
-      log("announced reminder", reminder.id);
+      log(isBriefing ? "spoke briefing" : "announced reminder", reminder.id || reminder.announcement_id);
     }
 
     // A single light invitation, not a question: at the moment it rings the
     // answer is almost always "还没".
+    //
+    // 播报之后不问：早上刚说完今天有什么，紧接着问「做完了吗」很突兀，而且用户
+    // 还没来得及做。只在真的有提醒到点时才问。
     const last = due[due.length - 1];
-    if (session.abortGen === gen && last) {
+    if (session.abortGen === gen && last && last.kind !== "briefing") {
       await speakChunks(ws, session, [followUpPrompt(last.text)]);
     }
   } finally {

@@ -152,10 +152,33 @@ create table if not exists charm_reminder_outbox (
   created_at timestamptz not null default now(),
   delivered_at timestamptz,
   brief jsonb,
-  brief_status text
+  brief_status text,
+  -- 'reminder' speaks as "提醒你：…", 'briefing' speaks as itself. Without this
+  -- the morning briefing would be announced as if a reminder had come due.
+  kind text not null default 'reminder'
 );
 create index if not exists charm_reminder_outbox_user
   on charm_reminder_outbox (user_key, created_at desc);
+-- One morning briefing per person per day. The primary key is what makes
+-- "already sent today" a single atomic insert rather than a read-then-write
+-- race between two scheduler ticks.
+create table if not exists charm_briefings (
+  user_key text not null,
+  day date not null,
+  created_at timestamptz not null default now(),
+  primary key (user_key, day)
+);
+-- 播报邮件按「收件地址」去重，不按 workspace。
+--
+-- 真机上第一次播报寄了两封到同一个邮箱：库里有两个 workspace（一个是早期测试留下的），
+-- 而邮件是发给配置里那个地址的——于是同一个人收到两遍「早上好」。收件人是人，不是
+-- workspace，所以去重必须按地址来。
+create table if not exists charm_briefing_emails (
+  address text not null,
+  day date not null,
+  created_at timestamptz not null default now(),
+  primary key (address, day)
+);
 create table if not exists charm_mail_sent (
   id text primary key,
   user_key text not null,
@@ -185,6 +208,7 @@ const MIGRATIONS = [
   // databases need the columns before the scheduler writes them.
   "alter table charm_reminder_outbox add column if not exists brief jsonb",
   "alter table charm_reminder_outbox add column if not exists brief_status text",
+  "alter table charm_reminder_outbox add column if not exists kind text not null default 'reminder'",
   `
   alter table charm_usage add column if not exists day_start date not null default current_date;
   alter table charm_usage add column if not exists day_turns int not null default 0;

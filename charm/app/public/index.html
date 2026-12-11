@@ -250,6 +250,10 @@
         <p id="mailLine" class="health">邮箱：检查中…</p>
         <div class="pairing">
           <button id="pairBtn" type="button" class="pair-btn">配对新设备</button>
+          <!-- 配对码和「已配对几台」必须是两个元素。它们曾经共用 #pairLine，于是
+               refreshDevices() 的响应会把刚显示的配对码冲掉——手机上网络一慢，
+               用户看到的就是「码闪一下就没了」，而这正是最需要看到它的时刻。 -->
+          <p id="pairCodeLine" class="health" hidden></p>
           <p id="pairLine" class="health">设备令牌：还没有配对过设备。</p>
           <ul id="deviceList" class="device-list"></ul>
         </div>
@@ -278,6 +282,6 @@
          ETag so it would revalidate anyway, but a proxy or a browser that
          honours a stale entry would leave someone running an old script — and
          that failure looks exactly like "the fix doesn't work". -->
-    <script src="/app.js?v=20261211b" type="module"></script>
+    <script src="/app.js?v=20261211d" type="module"></script>
   </body>
 </html>

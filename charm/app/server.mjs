@@ -21,7 +21,8 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isApiPath, match } from "./src/routes.mjs";
-import { scanAndEnqueue } from "./lib/reminder-scan.mjs";
+import { scanAndEnqueue, enqueueBriefing } from "./lib/reminder-scan.mjs";
+import { runBriefings } from "./lib/briefing.mjs";
 import { startMetricsLogging } from "./lib/metrics.mjs";
 import { recordSchedulerStart, recordTick } from "./lib/scheduler-health.mjs";
 import { checkSelfWatch } from "./lib/self-watch.mjs";
@@ -185,6 +186,22 @@ async function tick() {
     recordTick({ error: e });
   } finally {
     scanning = false;
+  }
+
+  // 早晨播报。放在提醒扫描之后：播报要读「今天的提醒」，而扫描刚把到期的移走了，
+  // 所以这里看到的正是还没到点的那部分——那才是早上该说的待办。
+  //
+  // 自己吞掉异常：数据库抖动不该让心跳失败，更不该让提醒停摆。
+  try {
+    const result = await runBriefings({
+      offsetMinutes: TZ_OFFSET_MINUTES,
+      enqueue: enqueueBriefing,
+    });
+    for (const item of result.sent) {
+      log("briefing queued for", item.userKey.slice(0, 12));
+    }
+  } catch (e) {
+    log("briefing failed:", e.message);
   }
 
   // 看守看守者。watchdog 读这个服务，服务读它的状态文件；两边都失效才会没人知道。

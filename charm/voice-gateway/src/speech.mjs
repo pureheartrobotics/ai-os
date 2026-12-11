@@ -20,14 +20,21 @@ export class AudioPacer {
     return Math.max(0, this.until - now);
   }
 
-  /** Sends frames one per frameMs and holds the speaking window open until the tail. */
-  async play(frames, { now = Date.now(), shouldStop } = {}) {
+  /**
+   * Sends frames one per frameMs and holds the speaking window open until the tail.
+   *
+   * `onFrame(i)` 在每帧真正发出的时刻被调用。回声参考必须按这个节奏逐帧喂：
+   * 一次性把整句塞进去，AEC 会拿「还没播到的未来音频」当参考，把用户真实说的话
+   * 当成回声消掉（实测「确认」被削成「去。」）。
+   */
+  async play(frames, { now = Date.now(), shouldStop, onFrame } = {}) {
     const list = Array.from(frames);
     if (!list.length) return;
     this.until = Math.max(this.until, now + list.length * this.frameMs + this.tailMs);
     for (let i = 0; i < list.length; i++) {
       if (shouldStop && shouldStop()) return;
       this.send(list[i]);
+      if (onFrame) onFrame(i);
       if (i < list.length - 1) await this.sleep(this.frameMs);
     }
   }
@@ -200,6 +207,54 @@ export function clarificationLine(untimed = []) {
   const subject = first ? `「${first}」` : "这条提醒";
   const more = untimed.length > 1 ? `（另外 ${untimed.length - 1} 条也一样）` : "";
   return `这条我先没存：${subject}还没有具体时间，到点没法提醒你${more}。你想定在什么时候？`;
+}
+
+/**
+ * 把待确认的动作说成一句人话。
+ *
+ * 这里刻意不复用 `summary`：那是给审批列表看的（`提醒：开会 (明天早上八点)`），
+ * 括号和冒号念出来很像机器。实测用户听到的是「这条要你确认一下：提醒：开会
+ * 左括号明天早上八点右括号」——信息没错，但不该从音箱里出来。
+ */
+export function spokenAction(action) {
+  if (!action) return "";
+  const p = action.payload || {};
+  const when = String(p.when || "").trim();
+  switch (action.name) {
+    case "reminders_add":
+      return when ? `提醒你「${p.text}」，${when}` : `提醒你「${p.text}」`;
+    case "reminder_schedule":
+      return `把「${p.match}」定在${when}`;
+    case "calendar_add":
+      return `加到日程：${p.summary}${when ? `，${when}` : ""}`;
+    case "notes_write":
+      return `记一条笔记：${p.title}`;
+    case "memory_append":
+      return `记住：${p.line}`;
+    case "mail_send":
+      return `发邮件给${p.to}，主题是${p.subject}`;
+    default:
+      return String(action.summary || "").trim();
+  }
+}
+
+/**
+ * 请用户确认的那句话。
+ *
+ * **只有网关说这一句。** 原来提示词让模型先说「要现在记下来吗」，网关再补一句
+ * 「说「确认」我就记下」，同一件事问了两遍——用户听到的是「好的，明天早上八点开会，
+ * 要现在记下来吗？……说「确认」我就记下」。确认是系统流程，不该由模型再问一次。
+ */
+export function approvalPrompt(actions = []) {
+  const list = (Array.isArray(actions) ? actions : []).filter(Boolean);
+  if (!list.length) return "";
+  if (list.length === 1) {
+    const what = spokenAction(list[0]);
+    return what ? `${what}。说「确认」我就记下，说「取消」就算了。` : "";
+  }
+  const names = list.slice(0, 2).map(spokenAction).filter(Boolean);
+  const head = names.length ? `${names.join("；")}，一共 ${list.length} 件` : `这 ${list.length} 件事`;
+  return `${head}。说「确认」我就都记下，说「取消」就算了。`;
 }
 
 /**
