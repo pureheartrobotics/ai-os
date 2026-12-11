@@ -123,7 +123,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # fetch-depth: 0 —— 下面那条「改了 app.js 就要换版本号」的检查要比对 base 分支，
+      # 而默认的浅克隆（1 层）没有共同祖先，`A...B` 会直接报 "no merge base" 并失败。
+      # 一个自己跑不起来的检查比没有检查更糟：它会把每一次 PR 都标红，然后被忽略。
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
