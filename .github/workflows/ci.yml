@@ -92,6 +92,11 @@ jobs:
           done
           echo "shell scripts parse"
 
+      # 守护检查的价值全在「什么时候发信」：漏报等于没有告警，重复发信会被静音。
+      # 用例覆盖首次告警、同一故障不重复、恢复只发一次、故障项变化要重新告警。
+      - name: Watchdog tests
+        run: node --test charm/deploy/test-watchdog.mjs
+
   lint:
     name: syntax and docs
     runs-on: ubuntu-latest
