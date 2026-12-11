@@ -447,12 +447,28 @@ fi
 
 if command -v crontab >/dev/null 2>&1; then
 	if ! crontab -u "$SERVICE_USER" -l 2>/dev/null | grep -q charm-backup; then
+		# The log lives beside the dumps, not in /var/log: the service user cannot
+		# write /var/log, and a cron job whose redirect fails never runs. That is
+		# exactly how this backup silently never executed.
 		( crontab -u "$SERVICE_USER" -l 2>/dev/null; \
-		  echo "20 3 * * * /usr/local/bin/charm-backup /var/backups/charm >> /var/log/charm-backup.log 2>&1" ) \
+		  echo "20 3 * * * /usr/local/bin/charm-backup /var/backups/charm >> /var/backups/charm/backup.log 2>&1" ) \
 		  | crontab -u "$SERVICE_USER" -
-		echo "已加每日 03:20 备份任务"
+		# Read it back: reporting "已加" without confirming is how a cron entry
+		# that was never installed passed for a working backup.
+		if crontab -u "$SERVICE_USER" -l 2>/dev/null | grep -q charm-backup; then
+			echo "已加每日 03:20 备份任务"
+		else
+			warn "备份任务写入失败，请手工检查 crontab -u $SERVICE_USER -l"
+		fi
 	else
 		echo "备份任务已存在"
+	fi
+	# Prove the command in the entry can run at all, rather than trusting the
+	# schedule. A backup nobody has ever seen succeed is not a backup.
+	if sudo -u "$SERVICE_USER" bash -c "/usr/local/bin/charm-backup /var/backups/charm >> /var/backups/charm/backup.log 2>&1"; then
+		echo "首次备份已完成，见 /var/backups/charm/"
+	else
+		warn "首次备份失败，看 /var/backups/charm/backup.log"
 	fi
 else
 	warn "没有 crontab，备份没排期。可手工加到 systemd timer。"

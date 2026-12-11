@@ -134,7 +134,8 @@ sudo -u charm /usr/local/bin/charm-backup /var/backups/charm
 建议加进 crontab（每日 03:20，保留 14 天）：
 
 ```cron
-20 3 * * * charm /usr/local/bin/charm-backup /var/backups/charm >> /var/log/charm-backup.log 2>&1
+# 日志放在备份目录里：charm 用户不能写 /var/log，重定向失败会让整条 cron 静默不执行。
+20 3 * * * charm /usr/local/bin/charm-backup /var/backups/charm >> /var/backups/charm/backup.log 2>&1
 ```
 
 **备份没验证过等于没有备份**。脚本本身有一组测试（用桩程序，不需要真 Postgres）：
