@@ -143,6 +143,17 @@ test("未读为 0 时不多说一句", () => {
   assert.ok(!text.includes("未读"));
 });
 
+test("未读数太大就不念了：多年积压不是今天的信号", () => {
+  // 真机上第一次播报念的是「邮箱有2024封未读」。每天念同一个大数字，只会让整条
+  // 播报被忽略，而且它不是可行动的信息。
+  const huge = composeBriefing({ unread: 2024, offsetMinutes: 480 });
+  assert.ok(!huge.includes("未读"), "2024 封积压不该出现在早间播报里");
+
+  // 但小数目是「今天有点事」，该说。
+  const few = composeBriefing({ unread: 3, offsetMinutes: 480 });
+  assert.match(few, /邮箱有3封未读/);
+});
+
 test("问候按钟点变化，而不是固定「早上好」", () => {
   assert.equal(greetingFor(new Date("2026-12-10T23:30:00Z"), 480), "早上好。"); // 07:30
   assert.equal(greetingFor(new Date("2026-12-11T02:00:00Z"), 480), "上午好。"); // 10:00

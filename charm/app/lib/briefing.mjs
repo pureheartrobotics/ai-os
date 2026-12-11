@@ -33,6 +33,15 @@ export const CATCH_UP_MS = 4 * 60 * 60 * 1000;
 /** 播报记录保留天数，过期清掉，表不该变成日志。 */
 const KEEP_DAYS = 60;
 
+/**
+ * 未读数超过这个数就不念了。
+ *
+ * 真机上第一次播报念的是「邮箱有2024封未读」——那是多年积压，不是今天的信号。
+ * 每天念同一个大数字只会让整条播报被忽略，而且它不带来任何可行动的信息。小数目
+ * 才是「今天有点事」的提醒。
+ */
+const MAX_BRIEFING_UNREAD = 50;
+
 /** 解析 "HH:MM"，非法值退回默认，而不是让整个功能消失。 */
 export function parseBriefingTime(raw, fallback = DEFAULT_BRIEFING_TIME) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(raw || "").trim());
@@ -158,7 +167,7 @@ export function composeBriefing({
     parts.push(`还有${upcoming.length}条待办提醒：${names}。`);
   }
 
-  if (typeof unread === "number" && unread > 0) {
+  if (typeof unread === "number" && unread > 0 && unread <= MAX_BRIEFING_UNREAD) {
     parts.push(`邮箱有${unread}封未读。`);
   }
 
@@ -345,26 +354,67 @@ export async function maybeSendBriefing({
 }
 
 /**
+ * 认领「这个地址今天还没收到播报邮件」。
+ *
+ * 单独抽出来是为了能测：在测试里重写一遍同样的 SQL 只能证明测试自己的逻辑是对的，
+ * 证明不了生产代码。返回 true 表示可以寄。
+ */
+export async function claimBriefingEmail(address, day) {
+  const key = String(address || "").trim().toLowerCase();
+  if (!key) return false;
+  const rows = await sql(
+    `insert into charm_briefing_emails (address, day) values ($1, $2::date)
+     on conflict (address, day) do nothing
+     returning address`,
+    [key, day]
+  );
+  return rows.length > 0;
+}
+
+/** 寄失败时退回占位，让下一轮还能试。 */
+export async function releaseBriefingEmail(address, day) {
+  const key = String(address || "").trim().toLowerCase();
+  if (!key) return;
+  await sql(`delete from charm_briefing_emails where address = $1 and day = $2::date`, [key, day]);
+}
+
+/**
  * 把播报寄到邮箱。
  *
  * 这是「主动」和「被动」的分界：发件箱要有人在看才会说话，邮件不用。
  *
  * 标题带日期，因为收件箱里一叠「早上好」是无法区分的。发送走的是与提醒告警同一条
  * SMTP 通道，所以不需要额外配置——`MAIL_ALLOW_SEND=1` 时就能用。
+ *
+ * **按收件地址去重，不按 workspace。** 真机上第一次播报寄了两封到同一个邮箱：库里
+ * 有两个 workspace（一个是早期测试留下的），而邮件发给的是配置里那个地址。收件人是
+ * 人，不是 workspace——同一个人不该收到两遍「早上好」。
  */
-export async function sendBriefingEmail(userKey, text, { now = new Date() } = {}) {
+export async function sendBriefingEmail(
+  userKey,
+  text,
+  { now = new Date(), claim = claimBriefingEmail, deliver } = {}
+) {
   const { sendConfig, sendMail } = await import("./mail-send.mjs");
   const config = sendConfig();
   if (!config.configured) return false;
 
-  const [y, m, d] = localDateString(now.toISOString(), 480).split("-");
+  const to = config.ownerEmail || config.user;
+  const day = localDateString(now.toISOString(), 480);
+
+  if (!(await claim(to, day))) return false;
+
+  const [, m, d] = day.split("-");
   const subject = `${Number(m)}月${Number(d)}日 早上好`;
-  const result = await sendMail(userKey, {
-    // 发给配置里那个人。播报是给「这台机器的主人」的，不是给请求者的——
-    // 而两者在自建部署里本来就是同一个人。
-    to: config.ownerEmail || config.user,
-    subject,
-    body: text,
-  });
-  return Boolean(result && result.ok);
+  // `deliver` 可注入，只为了测试能走完整的去重路径而不真发信。默认就是生产路径。
+  const result = deliver
+    ? await deliver({ userKey, to, subject, body: text })
+    : await sendMail(userKey, { to, subject, body: text });
+
+  if (!result || !result.ok) {
+    // 没寄出去就把占位退掉，让下一轮还能试——否则一次 SMTP 抖动会让今天彻底没有邮件。
+    await releaseBriefingEmail(to, day).catch(() => {});
+    return false;
+  }
+  return true;
 }

@@ -20,6 +20,7 @@ const { sql } = await import("../lib/db.mjs");
 const { claimBriefing, releaseBriefing, maybeSendBriefing, runBriefings } = await import(
   "../lib/briefing.mjs"
 );
+const { claimBriefingEmail, releaseBriefingEmail } = await import("../lib/briefing.mjs");
 
 const KEY = "prod_briefing_a";
 const OTHER = "prod_briefing_b";
@@ -271,6 +272,99 @@ test("同一天第二次不会重复寄邮件", async () => {
   await maybeSendBriefing(opts);
   assert.equal(count, 1);
   await clean();
+});
+
+test("同一地址当天只寄一封，即使有多个 workspace", async () => {
+  // 真机上第一次播报寄了两封到同一个邮箱：库里有两个 workspace（一个是早期测试留下
+  // 的），而邮件是发给配置里那个地址的。收件人是人，不是 workspace。
+  //
+  // 这里调的是生产代码里的 claimBriefingEmail，不是在测试里重写一遍同样的 SQL——
+  // 后者只能证明测试自己写得对。
+  await clean();
+  await sql(`delete from charm_briefing_emails where address like 'someone%'`);
+
+  const results = [];
+  for (const key of [KEY, OTHER]) {
+    results.push(await claimBriefingEmail("someone@example.com", "2026-12-11"));
+  }
+  assert.deepEqual(results, [true, false], "第一个 workspace 拿到，第二个拿不到");
+  await sql(`delete from charm_briefing_emails where address like 'someone%'`);
+  await clean();
+});
+
+test("大小写不同的同一地址也只算一次", async () => {
+  await clean();
+  await sql(`delete from charm_briefing_emails where address like 'someone%'`);
+  assert.equal(await claimBriefingEmail("Someone@Example.com", "2026-12-11"), true);
+  assert.equal(await claimBriefingEmail("someone@example.com", "2026-12-11"), false);
+  await sql(`delete from charm_briefing_emails where address like 'someone%'`);
+  await clean();
+});
+
+test("邮件占位可以退掉，寄失败后还能重试", async () => {
+  // 一次 SMTP 抖动不该让今天彻底没有邮件。
+  await clean();
+  await sql(`delete from charm_briefing_emails where address like 'someone%'`);
+  assert.equal(await claimBriefingEmail("someone@example.com", "2026-12-11"), true);
+  await releaseBriefingEmail("someone@example.com", "2026-12-11");
+  assert.equal(await claimBriefingEmail("someone@example.com", "2026-12-11"), true);
+  await sql(`delete from charm_briefing_emails where address like 'someone%'`);
+  await clean();
+});
+
+test("第二天照常寄", async () => {
+  await clean();
+  await sql(`delete from charm_briefing_emails where address like 'someone%'`);
+  assert.equal(await claimBriefingEmail("someone@example.com", "2026-12-11"), true);
+  assert.equal(await claimBriefingEmail("someone@example.com", "2026-12-12"), true);
+  await sql(`delete from charm_briefing_emails where address like 'someone%'`);
+  await clean();
+});
+
+test("sendBriefingEmail 自己就去重，不靠调用方记得", async () => {
+  // 这条必须走 sendBriefingEmail 本身。只测 claimBriefingEmail 抓不到「有人把去重
+  // 那一行删掉」——而那正是会真的寄出两封的改法。
+  await clean();
+  await sql(`delete from charm_briefing_emails where address like 'brief%'`);
+
+  const delivered = [];
+  const deliver = async ({ to }) => {
+    delivered.push(to);
+    return { ok: true };
+  };
+
+  // 不依赖环境里的真实邮箱配置：这个测试环境必须有 ownerEmail 才会往下走。
+  const saved = {
+    CHARM_MAIL_OWNER_EMAIL: process.env.CHARM_MAIL_OWNER_EMAIL,
+    MAIL_IMAP_USER: process.env.MAIL_IMAP_USER,
+    MAIL_ALLOW_SEND: process.env.MAIL_ALLOW_SEND,
+    MAIL_IMAP_PASSWORD: process.env.MAIL_IMAP_PASSWORD,
+    MAIL_IMAP_HOST: process.env.MAIL_IMAP_HOST,
+    MAIL_SMTP_HOST: process.env.MAIL_SMTP_HOST,
+  };
+  process.env.CHARM_MAIL_OWNER_EMAIL = "brief@example.com";
+  process.env.MAIL_IMAP_USER = "brief@example.com";
+  process.env.MAIL_IMAP_PASSWORD = "test-only-not-a-real-password";
+  // 显式指定主机：@example.com 不在内置服务商表里，只给地址会被判成 unknown-provider。
+  // 这里要验的是去重，不是服务商识别。
+  process.env.MAIL_IMAP_HOST = "imap.qq.com";
+  process.env.MAIL_SMTP_HOST = "smtp.qq.com";
+  process.env.MAIL_ALLOW_SEND = "1";
+  try {
+    const { sendBriefingEmail } = await import("../lib/briefing.mjs");
+    const first = await sendBriefingEmail(KEY, "早上好。", { now: AT_0730_CST, deliver });
+    const second = await sendBriefingEmail(OTHER, "早上好。", { now: AT_0730_CST, deliver });
+    assert.equal(first, true, "第一封应当寄出");
+    assert.equal(second, false, "换个 workspace 也不该再寄一次");
+    assert.equal(delivered.length, 1, "同一个地址当天只能有一封");
+  } finally {
+    for (const [name, prev] of Object.entries(saved)) {
+      if (prev === undefined) delete process.env[name];
+      else process.env[name] = prev;
+    }
+    await sql(`delete from charm_briefing_emails where address like 'brief%'`);
+    await clean();
+  }
 });
 
 test("只给写过东西的人播报，不给从没出现过的 workspace", async () => {

@@ -168,6 +168,17 @@ create table if not exists charm_briefings (
   created_at timestamptz not null default now(),
   primary key (user_key, day)
 );
+-- 播报邮件按「收件地址」去重，不按 workspace。
+--
+-- 真机上第一次播报寄了两封到同一个邮箱：库里有两个 workspace（一个是早期测试留下的），
+-- 而邮件是发给配置里那个地址的——于是同一个人收到两遍「早上好」。收件人是人，不是
+-- workspace，所以去重必须按地址来。
+create table if not exists charm_briefing_emails (
+  address text not null,
+  day date not null,
+  created_at timestamptz not null default now(),
+  primary key (address, day)
+);
 create table if not exists charm_mail_sent (
   id text primary key,
   user_key text not null,
