@@ -85,6 +85,7 @@ test("到点才发，而且排进发件箱的是 kind=briefing", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async (userKey, text) => {
       sent.push({ userKey, text });
       // 用真实的入队路径，才能断言 kind 写对了。
@@ -110,7 +111,8 @@ test("同一轮里重复调用只发一次", async () => {
   const enqueue = async () => {
     count += 1;
   };
-  const base = { userKey: KEY, now: AT_0730_CST, offsetMinutes: 480, at: "07:30", enqueue };
+  const base = { userKey: KEY, now: AT_0730_CST, offsetMinutes: 480, at: "07:30",
+      weekends: true, enqueue };
   await maybeSendBriefing(base);
   const second = await maybeSendBriefing(base);
   await maybeSendBriefing(base);
@@ -128,6 +130,7 @@ test("还没到点就不查素材也不排队", async () => {
     now: early,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async () => {
       called = true;
     },
@@ -148,6 +151,7 @@ test("关掉播报时完全不动", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enabled: false,
     enqueue: async () => {
       called = true;
@@ -166,6 +170,7 @@ test("入队失败会退回名额，下一轮还能重试", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async () => {
       throw new Error("db down");
     },
@@ -180,6 +185,7 @@ test("入队失败会退回名额，下一轮还能重试", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async () => {},
   });
   assert.equal(retry.sent, true, "退回后应当能重试成功");
@@ -196,6 +202,7 @@ test("播报同时寄邮件：只进发件箱的话，早上没人开网页就�
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async () => {},
     sendEmail: async (userKey, text) => {
       mailed.push({ userKey, text });
@@ -218,6 +225,7 @@ test("邮件发不出去不算失败，也不撤销已经排好的播报", async
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async () => {},
     sendEmail: async () => {
       throw new Error("smtp down");
@@ -239,6 +247,7 @@ test("可以单独关掉邮件，只留发件箱", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     email: false,
     enqueue: async () => {},
     sendEmail: async () => {
@@ -261,6 +270,7 @@ test("同一天第二次不会重复寄邮件", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async () => {},
     sendEmail: async () => {
       count += 1;
@@ -376,6 +386,7 @@ test("只给写过东西的人播报，不给从没出现过的 workspace", asyn
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async () => {},
   });
   assert.equal(result.due, true);
@@ -398,6 +409,7 @@ test("真实日程会进入播报正文", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async (_k, text) => {
       sent.push(text);
     },
@@ -422,6 +434,7 @@ test("今天的待办提醒会进入播报正文", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async (_k, text) => {
       sent.push(text);
     },
@@ -446,6 +459,7 @@ test("明天的提醒不会被当成今天的待办", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      weekends: true,
     enqueue: async (_k, text) => {
       sent.push(text);
     },

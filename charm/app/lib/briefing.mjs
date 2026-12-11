@@ -42,8 +42,17 @@ const KEEP_DAYS = 60;
  */
 const MAX_BRIEFING_UNREAD = 50;
 
-/** 解析 "HH:MM"，非法值退回默认，而不是让整个功能消失。 */
-export function parseBriefingTime(raw, fallback = DEFAULT_BRIEFING_TIME) {
+/**
+ * 周末要不要播报。默认不要。
+ *
+ * 用 `=1` 才开，而不是「有值就算开」：写错成 `CHARM_BRIEFING_WEEKENDS=0` 时仍然按
+ * 默认关处理，不会反过来在周末吵人。
+ */
+export function weekendsFromEnv(env = process.env) {
+  return String(env.CHARM_BRIEFING_WEEKENDS || "").trim() === "1";
+}
+
+/** 解析 "HH:MM"，非法值退回默认，而不是让整个功能消失。 */export function parseBriefingTime(raw, fallback = DEFAULT_BRIEFING_TIME) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(raw || "").trim());
   if (!m) {
     const [fh, fm] = fallback.split(":").map(Number);
@@ -62,7 +71,10 @@ export function parseBriefingTime(raw, fallback = DEFAULT_BRIEFING_TIME) {
  * 现在是否该播报了。
  *
  * 纯函数，时间与配置都可注入——这条判断是本模块唯一容易错的地方（时区、跨天、
- * 补发窗口），必须在测试里能不依赖真实时钟地推演。
+ * 补发窗口、星期几），必须在测试里能不依赖真实时钟地推演。
+ *
+ * `weekends` 默认关：周末早上多数人不想起床就被念一遍日程。想开的人设
+ * `CHARM_BRIEFING_WEEKENDS=1`，因为「周末」对有些人反而更忙。
  *
  * @returns {{ due: boolean, day: string, reason: string }}
  */
@@ -71,12 +83,19 @@ export function briefingDue({
   offsetMinutes = 480,
   at = DEFAULT_BRIEFING_TIME,
   catchUpMs = CATCH_UP_MS,
+  weekends = false,
 } = {}) {
   const { hour, minute } = parseBriefingTime(at);
   const shifted = new Date(now.getTime() + offsetMinutes * 60_000);
   const nowMinutes = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
   const target = hour * 60 + minute;
   const day = localDateString(now.toISOString(), offsetMinutes);
+
+  // 星期几必须按用户时区算，不能按 UTC：北京周日晚 9 点，UTC 还是周日下午。
+  const weekday = shifted.getUTCDay(); // 0 = 周日, 6 = 周六
+  if (!weekends && (weekday === 0 || weekday === 6)) {
+    return { due: false, day, reason: "weekend" };
+  }
 
   if (nowMinutes < target) return { due: false, day, reason: "too-early" };
   const lateMs = (nowMinutes - target) * 60_000;
@@ -258,10 +277,11 @@ export async function runBriefings({
   offsetMinutes = Number(process.env.CHARM_TZ_OFFSET_MINUTES || 480),
   at = process.env.CHARM_BRIEFING_TIME || DEFAULT_BRIEFING_TIME,
   enabled = process.env.CHARM_BRIEFING !== "0",
+  weekends = weekendsFromEnv(),
   enqueue,
 } = {}) {
   if (!enabled) return { due: false, sent: [] };
-  const due = briefingDue({ now, offsetMinutes, at });
+  const due = briefingDue({ now, offsetMinutes, at, weekends });
   // 补发窗口内每一轮都值得看一次：可能第一个人已经发过了，而第二个人是刚注册的。
   if (!due.due) return { due: false, sent: [] };
 
@@ -274,6 +294,7 @@ export async function runBriefings({
       offsetMinutes,
       at,
       enabled,
+      weekends,
       enqueue,
     }).catch((e) => ({ sent: false, reason: `error:${String(e.message || e).slice(0, 60)}` }));
     if (result.sent) sent.push({ userKey, text: result.text });
@@ -296,6 +317,7 @@ export async function maybeSendBriefing({
   offsetMinutes = Number(process.env.CHARM_TZ_OFFSET_MINUTES || 480),
   at = process.env.CHARM_BRIEFING_TIME || DEFAULT_BRIEFING_TIME,
   enabled = process.env.CHARM_BRIEFING !== "0",
+  weekends = weekendsFromEnv(),
   email = process.env.CHARM_BRIEFING_EMAIL !== "0",
   enqueue,
   sendEmail = sendBriefingEmail,
@@ -304,7 +326,7 @@ export async function maybeSendBriefing({
   if (!userKey) return { sent: false, reason: "no-user" };
   if (typeof enqueue !== "function") return { sent: false, reason: "no-enqueue" };
 
-  const due = briefingDue({ now, offsetMinutes, at });
+  const due = briefingDue({ now, offsetMinutes, at, weekends });
   if (!due.due) return { sent: false, reason: due.reason };
 
   // 先占名额再干活：两个调度 tick 同时到这里时，只有一个能插入成功。反过来

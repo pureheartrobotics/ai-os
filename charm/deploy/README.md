@@ -265,6 +265,7 @@ sudo journalctl -u charm-server -n 20 | grep self-watch   # → self-watch: stal
 | `CHARM_BRIEFING_TIME` | `07:30` | 用户本地时区的播报时间（受 `CHARM_TZ_OFFSET_MINUTES` 影响） |
 | `CHARM_BRIEFING` | 开 | 设 `0` 关闭 |
 | `CHARM_BRIEFING_EMAIL` | 开 | 设 `0` 只写发件箱，不寄邮件 |
+| `CHARM_BRIEFING_WEEKENDS` | 关 | 默认周末不播报；设 `1` 则周末照常 |
 
 内容来自已有数据，全部是确定性的：
 
@@ -293,6 +294,11 @@ sudo journalctl -u charm-server -n 20 | grep self-watch   # → self-watch: stal
 2. **迟到会补，但不会补到下午。** 07:30 服务器可能在重启，所以之后四小时内仍会补发；
    超过就放弃今天。十二点说「早上好，今天有两个安排」很奇怪。
 3. **空的日子也要说话。** 「今天没有日程安排」本身就是答案，沉默不是。
+4. **周末不播报。** 周末早上多数人不想起床就被念一遍日程。这是开关不是硬编码，因为
+   「周末」对有些人反而更忙——`CHARM_BRIEFING_WEEKENDS=1` 可以打开。
+
+星期几**按用户时区算**，不按 UTC。北京周一 07:00 在 UTC 里还是周日 23:00，按 UTC 判断
+会把周一早上当成周末而静默——这类错误只在特定时段出现，很难被注意到。
 
 播报和提醒共用 `charm_reminder_outbox`，用 `kind` 区分：提醒会念成「提醒你：…」，
 播报原样念出来。播报在发件箱里留 4 小时（提醒只有 30 分钟）——人可能九点才打开网页。

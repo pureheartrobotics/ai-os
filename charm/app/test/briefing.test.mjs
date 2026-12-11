@@ -16,6 +16,7 @@ import {
   greetingFor,
   parseBriefingTime,
   spokenTime,
+  weekendsFromEnv,
 } from "../lib/briefing.mjs";
 
 /** 2026-12-11 07:30 北京时间（= 2026-12-10T23:30Z）。 */
@@ -136,6 +137,50 @@ test("未读邮件只说数量，不念主题", () => {
   // 主题是第三方写的，念出来既不礼貌也可能是噪音；数量已经够用。
   const text = composeBriefing({ unread: 7, offsetMinutes: 480 });
   assert.match(text, /邮箱有7封未读/);
+});
+
+test("周末不播报", () => {
+  // 2026-12-12 是周六，13 是周日。都是北京时间 07:30。
+  const sat = new Date("2026-12-12T07:30:00+08:00");
+  const sun = new Date("2026-12-13T07:30:00+08:00");
+  assert.equal(briefingDue({ now: sat, offsetMinutes: 480, at: "07:30" }).due, false);
+  assert.equal(briefingDue({ now: sat, offsetMinutes: 480, at: "07:30" }).reason, "weekend");
+  assert.equal(briefingDue({ now: sun, offsetMinutes: 480, at: "07:30" }).reason, "weekend");
+});
+
+test("周五和周一照常播报", () => {
+  // 边界要紧：周末的判断不能把周五晚上或周一早上也吃掉。
+  const fri = new Date("2026-12-11T07:30:00+08:00");
+  const mon = new Date("2026-12-14T07:30:00+08:00");
+  assert.equal(briefingDue({ now: fri, offsetMinutes: 480, at: "07:30" }).due, true);
+  assert.equal(briefingDue({ now: mon, offsetMinutes: 480, at: "07:30" }).due, true);
+});
+
+test("想开的话可以周末也播报", () => {
+  // 对有些人周末反而更忙，所以这是个开关而不是硬编码。
+  const sat = new Date("2026-12-12T07:30:00+08:00");
+  const r = briefingDue({ now: sat, offsetMinutes: 480, at: "07:30", weekends: true });
+  assert.equal(r.due, true);
+});
+
+test("星期几按用户时区算，不是按 UTC", () => {
+  // 北京周一 07:00 = UTC 周日 23:00。按 UTC 判会误以为是周末而不播。
+  const mondayEarly = new Date("2026-12-14T07:00:00+08:00");
+  assert.equal(
+    mondayEarly.toISOString().startsWith("2026-12-13"),
+    true,
+    "前提：这个时刻的 UTC 日期还是周日"
+  );
+  assert.equal(briefingDue({ now: mondayEarly, offsetMinutes: 480, at: "07:00" }).due, true);
+});
+
+test("周末开关的默认值只认 =1", () => {
+  // 写错成 =0 或 =false 时应当按默认（不播）处理，不能反过来在周末吵人。
+  assert.equal(weekendsFromEnv({}), false);
+  assert.equal(weekendsFromEnv({ CHARM_BRIEFING_WEEKENDS: "1" }), true);
+  assert.equal(weekendsFromEnv({ CHARM_BRIEFING_WEEKENDS: "0" }), false);
+  assert.equal(weekendsFromEnv({ CHARM_BRIEFING_WEEKENDS: "true" }), false);
+  assert.equal(weekendsFromEnv({ CHARM_BRIEFING_WEEKENDS: "" }), false);
 });
 
 test("未读为 0 时不多说一句", () => {
