@@ -19,6 +19,7 @@ import { createTaint, mayUseWebTools, taintIfSuspicious } from "./taint.mjs";
 import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs";
 import { recordModelCall } from "./metrics.mjs";
 import { sendMail, sendConfig } from "./mail-send.mjs";
+import { appendMessage, recentMessages, trimHistory } from "./history.mjs";
 import {
   cachedSummary,
   mailConfig,
@@ -328,7 +329,10 @@ export function systemPrompt(profile, memoryBlock, calendarBlock = "", mailBlock
 - 若用户想给某条**没有时间的旧提醒**补上时间（例如「买菜那件定在周六上午」），用 reminder_schedule，第一个字段要能与那条提醒的原文对上。
 - 用户问日程时直接看下面「最近日程」，不要编造。
 ${mailRule}
-- 不要假装已经完成尚未确认的写入。
+- **写入一律是「待确认」，不是「已完成」**。你说出 [[ACTION:…]] 之后，系统只是把它放进待确认队列，
+  要等用户点确认才真的执行。所以措辞必须是「我记下了，等你确认」或「已经拟好，确认后生效」，
+  不能说「已经记好了」「已经加上了」「提醒设好了」。
+- 唯一例外：邮件。它明确要求用户确认后才发送，措辞用「我拟好了，确认后发出」。
 
 ## 推荐与挑选（餐厅、酒店、店铺、航班、商品）
 用户让你「找/推荐/挑一个」时，**先联网查真实信息**，不要凭记忆编店名。
@@ -387,6 +391,23 @@ const CONNECTOR_FOR = {
 const NEVER_AUTO = new Set(["mail_send"]);
 /** Exposed so the "never auto-send" rule can be asserted, not just documented. */
 export const __neverAutoForTests = NEVER_AUTO;
+
+/**
+ * Persist one exchange.
+ *
+ * Trimmed inline rather than on a schedule: this is a small table that only grows
+ * with usage, and keeping the delete adjacent to the insert means the cost is
+ * bounded without a cron.
+ */
+async function saveExchange(userKey, userText, reply) {
+  try {
+    await appendMessage(userKey, "user", stripActions(String(userText || "")));
+    await appendMessage(userKey, "assistant", stripActions(String(reply || "")));
+    await trimHistory(userKey);
+  } catch {
+    // History is a convenience; losing it must never fail the reply.
+  }
+}
 
 export function stripActions(text) {
   // Fence markers are an internal format: they delimit third-party text in the
@@ -789,6 +810,12 @@ export async function runTurn(userKey, userText) {
       reminderBlock: renderReminderBlock(upcoming, untimed),
     });
 
+    // Recent turns, so "那后天呢" knows what "那" refers to. Without this the model
+    // saw only the current sentence and could not follow a follow-up at all.
+    // Only text is replayed: machine directives are stripped before storage, or
+    // the model would treat yesterday's [[ACTION:…]] as a fresh instruction.
+    const history = await recentMessages(userKey).catch(() => []);
+
     const messages = [
       {
         role: "system",
@@ -800,6 +827,7 @@ export async function runTurn(userKey, userText) {
           renderReminderBlock(upcoming, untimed)
         ),
       },
+      ...history,
       { role: "user", content: userText },
     ];
 
@@ -822,6 +850,10 @@ export async function runTurn(userKey, userText) {
     const reply = needsTime.length
       ? [baseReply, clarificationLine(needsTime)].filter(Boolean).join("\n")
       : baseReply;
+
+    // Record the exchange so the next turn can follow a follow-up. Stored after
+    // stripping, so a directive the model emitted is never replayed as a new one.
+    await saveExchange(userKey, userText, reply);
 
     if (taint.isTainted()) {
       // Record it: "why didn't it search?" should have an answer.
@@ -850,6 +882,7 @@ export async function runTurn(userKey, userText) {
   const reply = needsTime.length
     ? [baseReply, clarificationLine(needsTime)].filter(Boolean).join("\n")
     : baseReply;
+  await saveExchange(userKey, userText, reply);
   return {
     reply,
     pending_approvals: pending,

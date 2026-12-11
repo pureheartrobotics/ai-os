@@ -15,6 +15,15 @@ create table if not exists charm_profile (
   memory text not null default '',
   updated_at timestamptz not null default now()
 );
+create table if not exists charm_messages (
+  id bigserial primary key,
+  user_key text not null,
+  role text not null,
+  content text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists charm_messages_user
+  on charm_messages (user_key, id desc);
 create table if not exists charm_notes (
   id bigserial primary key,
   user_key text not null,
