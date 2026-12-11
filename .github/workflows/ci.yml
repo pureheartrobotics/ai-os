@@ -1,0 +1,135 @@
+# Charm 的 CI。
+#
+# 为什么先做这个：项目已有 328 + 63 个测试，但没有一条自动跑。回顾一轮实际出过的
+# 线上问题——资源缓存 7 天、登录框永不消失、邮件 not-owner、提醒永不触发、备份从未
+# 运行——没有一个是测试抓到的。测试写了不跑，等于没写。
+#
+# 三件事按依赖顺序：
+#   test   两套 Node 测试 + 部署脚本的桩测试
+#   verify 静态检查：不能有语法错误、不能有指向不存在文件的文档链接
+#   （固件编译不在 CI：ESP32 core 解包后 4.9 GB，为一个尚未上真机的模块拉低每次
+#     构建速度不划算。它在本地用 ./build.sh 验证。）
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# 同一分支连续推送时取消上一轮：排队等旧提交没有意义。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: charm/app
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: charm/app/package-lock.json
+
+      - name: Install
+        working-directory: charm/app
+        run: npm ci
+
+      - name: Test
+        working-directory: charm/app
+        run: npm test
+
+  gateway:
+    name: charm/voice-gateway
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: charm/voice-gateway/package-lock.json
+
+      - name: Install
+        working-directory: charm/voice-gateway
+        run: npm ci
+
+      - name: Test
+        working-directory: charm/voice-gateway
+        run: npm test
+
+  deploy:
+    name: deploy scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Backup script tests
+        run: ./charm/deploy/test-backup.sh
+
+      # systemd-analyze 能抓到「键名放错 section」这类被静默忽略的错误——
+      # 曾经把 StartLimitIntervalSec 写在 [Service] 里，重启退避因此完全失效。
+      - name: Validate systemd units
+        run: systemd-analyze verify charm/deploy/charm-server.service charm/deploy/charm-gateway.service
+
+      - name: Shell syntax
+        run: |
+          set -e
+          for f in charm/deploy/*.sh; do
+            bash -n "$f"
+          done
+          echo "shell scripts parse"
+
+  lint:
+    name: syntax and docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # 所有 .mjs 至少要能被解析。曾经在模板字符串里写了 ``` 导致整个模块语法错误，
+      # 单元测试全挂才被发现——这一步能在更早的地方报出来。
+      - name: Parse every module
+        run: |
+          set -e
+          fail=0
+          while IFS= read -r f; do
+            node --check "$f" || { echo "::error file=$f::syntax error"; fail=1; }
+          done < <(find charm -name '*.mjs' -not -path '*/node_modules/*')
+          exit $fail
+
+      # 文档里的相对链接必须指向存在的文件。写了 `docs/deployment.md` 却没提交，
+      # 读者点进去是 404，而写的人不会发现。
+      - name: Check relative links in markdown
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          bad = []
+          for md in pathlib.Path("charm").rglob("*.md"):
+              if "node_modules" in str(md):
+                  continue
+              text = md.read_text(encoding="utf-8")
+              for m in re.finditer(r"\]\((?!https?:|#|mailto:)([^)#]+)(?:#[^)]*)?\)", text):
+                  target = m.group(1).strip()
+                  if not (md.parent / target).resolve().exists():
+                      bad.append(f"{md}: {target}")
+          for b in bad:
+              print(f"::error::{b}")
+          sys.exit(1 if bad else 0)
+          PY
