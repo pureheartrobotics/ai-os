@@ -154,7 +154,51 @@ psql -d charm_restore_check -c 'select count(*) from charm_profile'
 dropdb charm_restore_check
 ```
 
-## 6. 观测
+## 6. 守护检查（watchdog）
+
+服务自己出问题时，必须有人被告知，而不是等你发现用不了。`watchdog.mjs` 由 cron 每 5 分钟
+跑一次，检查四项：
+
+| 检查 | 判定 |
+| --- | --- |
+| `charm-server` | `/health` 返回 200 且 `ok !== false` |
+| `voice-gateway` | 同上（127.0.0.1:8790） |
+| 磁盘 | 根分区剩余 ≥ 20%（`CHARM_MIN_FREE_DISK_PCT`） |
+| 备份 | 最新 dump 不超过 48 小时（`CHARM_MAX_BACKUP_AGE_H`） |
+
+**只在状态变化时发信**，持续故障每 6 小时重提一次，故障项集合变化时也立即重发——
+否则「网关坏了」的告警会把随后「磁盘写满」的那封吃掉。发信复用已有 SMTP 凭据。
+
+```bash
+sudo install -m 755 deploy/watchdog.mjs /usr/local/bin/charm-watchdog.mjs
+
+# 扩展名不能省：Node 靠 .mjs 才按 ES 模块解析，去掉就变 CommonJS 直接报错，
+# 而 cron 的输出只进日志，没人会看到。
+sudo crontab -u charm -l | grep -q charm-watchdog || \
+  ( sudo crontab -u charm -l; \
+    echo '*/5 * * * * /usr/bin/node /usr/local/bin/charm-watchdog.mjs >> /var/backups/charm/watchdog.log 2>&1' \
+  ) | sudo crontab -u charm -
+
+# 先试跑：0 = 一切正常，1 = 发现了故障并已告警（也是正常工作），2 = 脚本自身出错
+sudo -u charm /usr/bin/node /usr/local/bin/charm-watchdog.mjs; echo "退出码 $?"
+```
+
+不真发信、只看会发什么内容：
+
+```bash
+sudo -u charm CHARM_WATCHDOG_DRY_RUN=1 /usr/bin/node /usr/local/bin/charm-watchdog.mjs
+```
+
+它自己读 `/etc/charm/charm.env`——cron 不继承登录 shell，拿不到 SMTP 凭据和所有者令牌时
+`sendMail` 会以 `send-disabled` 静默返回，检查逻辑再对也一封发不出去。
+
+测试用桩，不需要真服务：
+
+```bash
+node charm/deploy/test-watchdog.mjs
+```
+
+## 7. 观测
 
 服务每 `CHARM_METRICS_INTERVAL_MS`（默认 60 秒）往 journald 打一行 JSON，也能按需拉取。
 
@@ -186,7 +230,7 @@ curl -s -H "x-charm-internal: $CHARM_INTERNAL_TOKEN" \
 
 `CHARM_METRICS_INTERVAL_MS=0` 可关掉周期日志；内部端点仍然可用。
 
-## 7. 常驻服务多了什么
+## 8. 常驻服务多了什么
 
 | 能力 | 无服务器 | 本部署 |
 | --- | --- | --- |
@@ -198,7 +242,7 @@ curl -s -H "x-charm-internal: $CHARM_INTERNAL_TOKEN" \
 调度器与网关**都**能领取提醒，且都是 compare-and-swap，所以同时运行不会重复播报——
 测试 `charm/app/test/reminder-outbox.test.mjs` 专门覆盖了这个竞争。
 
-## 8. 与托管形态并存
+## 9. 与托管形态并存
 
 `charm/app/api/**` 原样保留了无服务器入口。两套可以同时跑（各自连自己的库，或共用同一个
 Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）。
@@ -206,7 +250,7 @@ Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）
 不要两套都连同一个库又都开调度器又都开网关——虽然领取是原子的不会重复播报，但会在审计里
 留下两倍的扫描痕迹，排查时容易误判。
 
-## 9. 回滚
+## 10. 回滚
 
 服务挂了就把 Caddy 指回托管域名，或直接 `systemctl stop charm-server`。
 数据在 Postgres 里，与托管形态的 `DATABASE_URL` 是同一套 schema，可以互导。

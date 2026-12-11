@@ -474,6 +474,46 @@ else
 	warn "没有 crontab，备份没排期。可手工加到 systemd timer。"
 fi
 
+# ---------- 9. watchdog ----------
+#
+# 故障的发现方式只有两种：你碰巧打开页面，或者事后翻日志。服务重启循环、
+# 磁盘写满、备份三天没跑，都不会有人知道。这个检查每 5 分钟跑一次，状态变化
+# 时发信。
+#
+# 注意扩展名：Node 按 .mjs 才解析成 ES 模块，去掉扩展名会当 CommonJS 跑并直接
+# 报错，而 cron 的输出只进日志，没人会看到——检查就永远不执行。
+say "守护检查"
+install -m 755 "$APP_DIR/charm/deploy/watchdog.mjs" /usr/local/bin/charm-watchdog.mjs
+
+if command -v crontab >/dev/null 2>&1; then
+	if ! crontab -u "$SERVICE_USER" -l 2>/dev/null | grep -q charm-watchdog; then
+		( crontab -u "$SERVICE_USER" -l 2>/dev/null; \
+		  echo "*/5 * * * * $(command -v node) /usr/local/bin/charm-watchdog.mjs >> /var/backups/charm/watchdog.log 2>&1" ) \
+		  | crontab -u "$SERVICE_USER" -
+		if crontab -u "$SERVICE_USER" -l 2>/dev/null | grep -q charm-watchdog; then
+			echo "已加每 5 分钟守护检查"
+		else
+			warn "守护检查任务写入失败，请手工检查 crontab -u $SERVICE_USER -l"
+		fi
+	else
+		echo "守护检查任务已存在"
+	fi
+	# 真跑一次。写了 cron 行不等于它跑得起来：路径、Node 版本、扩展名任何一个
+	# 错了，条目都会静静躺着失败。这里当场执行，失败就说明清楚。
+	sudo -u "$SERVICE_USER" bash -c "$(command -v node) /usr/local/bin/charm-watchdog.mjs" >/dev/null 2>&1
+	rc=$?
+	if [[ "$rc" == "0" ]]; then
+		echo "守护检查已试跑通过，一切正常"
+	elif [[ "$rc" == "1" ]]; then
+		# 退出码 1 表示「发现了故障并且已经发了信」——是工作正常，不是脚本坏了。
+		echo "守护检查已试跑，当前有故障项并已告警"
+	else
+		warn "守护检查试跑失败（退出码 $rc），看 /var/backups/charm/watchdog.log"
+	fi
+else
+	warn "没有 crontab，守护检查没排期。"
+fi
+
 say "完成"
 OWNER_HINT=""
 GATEWAY_HINT=""
