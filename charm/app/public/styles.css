@@ -1150,6 +1150,13 @@ body {
   display: none !important;
 }
 
+/* The `hidden` attribute is not enough here: any explicit `display` beats it, so
+   a `display: flex` rule left the gate on screen even after a successful login —
+   the user was signed in and still staring at "需要登录". */
+.login-gate[hidden] {
+  display: none !important;
+}
+
 .login-gate {
   display: flex;
   flex-direction: column;
