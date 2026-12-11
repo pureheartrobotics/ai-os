@@ -632,14 +632,15 @@ export async function enqueueApprovals(
  */
 export async function chatWithOptionalRetry(
   messages,
-  { useTools = false, request = (opts) => deepseekChat(messages, opts) } = {}
+  { useTools = false, timeoutMs, request = (opts) => deepseekChat(messages, opts) } = {}
 ) {
+  const base = timeoutMs ? { timeoutMs } : {};
   try {
-    return await request({ tools: useTools });
+    return await request({ ...base, tools: useTools });
   } catch (e) {
     const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
     if (timedOut || !useTools) throw e;
-    return request({ tools: false });
+    return request({ ...base, tools: false });
   }
 }
 

@@ -117,10 +117,10 @@ export function validateDraft(draft, { sender = "" } = {}) {
   if (!body) return { ok: false, reason: "empty-body" };
   if (body.length > MAX_BODY_CHARS) return { ok: false, reason: "body-too-long" };
 
-  // Sending to yourself is almost always a mistake or a loop.
-  if (sender && to.length === 1 && to[0].toLowerCase() === String(sender).toLowerCase()) {
-    return { ok: false, reason: "self-send" };
-  }
+  // Note: sending to yourself is allowed on purpose. A personal assistant's most
+  // common case is "mail me a reminder / send me that link". A loop would need
+  // the assistant to answer incoming mail by itself, which it never does — it has
+  // no path to read a body or reply.
 
   return { ok: true, to, subject, body };
 }

@@ -1006,12 +1006,75 @@ async function pollAnnouncements() {
 }
 
 /**
+ * Briefs that arrive after the alert.
+ *
+ * The reminder is spoken the moment it fires; its candidate list is looked up
+ * behind the scenes and can land a few seconds later. Delivery is therefore not
+ * the end of the announcement — a delivered reminder with a brief that has not
+ * been shown yet still gets rendered, silently, so a slow lookup is not a lost
+ * result.
+ */
+const shownBriefs = new Set();
+
+function renderBrief(announcement) {
+  const items = Array.isArray(announcement.brief) ? announcement.brief : [];
+  if (!items.length) return false;
+
+  dueSection.hidden = false;
+  const heading = document.createElement("li");
+  heading.className = "brief-heading";
+  heading.textContent = `${announcement.text} · 候选`;
+  dueList.append(heading);
+
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.className = "brief-item";
+    const name = document.createElement("span");
+    name.textContent = item.detail ? `${item.title} — ${item.detail}` : item.title;
+    li.append(name);
+    if (item.url) {
+      const a = document.createElement("a");
+      a.href = item.url;
+      a.textContent = "打开";
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.className = "reply-link";
+      li.append(a);
+    }
+    dueList.append(li);
+  }
+  shownBriefs.add(announcement.id);
+  return true;
+}
+
+/** Called from the same poll: show any brief that arrived after its alert. */
+async function pollBriefs() {
+  if (state.busy || state.recording || player.src) return;
+  try {
+    const res = await fetch(`${apiBase()}/v1/me/reminders/announcements`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const late = (data.announcements || []).filter(
+      (a) => a.delivered && !shownBriefs.has(a.id) && (a.brief || []).length
+    );
+    for (const announcement of late) renderBrief(announcement);
+  } catch {
+    /* a brief is a bonus; never surface an error for it */
+  }
+}
+
+/**
  * Poll only while the tab is actually visible: a background tab that speaks
  * would surprise the user, and the server keeps the announcement until delivered.
  */
 function refreshAnnouncementsLoop() {
   const tick = () => {
-    if (document.visibilityState === "visible") pollAnnouncements();
+    if (document.visibilityState === "visible") {
+      pollAnnouncements();
+      pollBriefs();
+    }
   };
   tick();
   setInterval(tick, ANNOUNCE_POLL_MS);

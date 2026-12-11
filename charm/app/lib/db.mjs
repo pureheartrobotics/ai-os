@@ -141,7 +141,9 @@ create table if not exists charm_reminder_outbox (
   due_at timestamptz,
   repeat_label text not null default '',
   created_at timestamptz not null default now(),
-  delivered_at timestamptz
+  delivered_at timestamptz,
+  brief jsonb,
+  brief_status text
 );
 create index if not exists charm_reminder_outbox_user
   on charm_reminder_outbox (user_key, created_at desc);
@@ -170,6 +172,10 @@ const MIGRATIONS = [
      on charm_reminders (due_at) where due_at is not null and notified_at is null`,
   // Daily counters sit beside the rolling-minute ones: the minute window bounds
   // bursts, the day window bounds total spend on a paid model.
+  // A reminder brief is enrichment attached after the alert is queued; existing
+  // databases need the columns before the scheduler writes them.
+  "alter table charm_reminder_outbox add column if not exists brief jsonb",
+  "alter table charm_reminder_outbox add column if not exists brief_status text",
   `
   alter table charm_usage add column if not exists day_start date not null default current_date;
   alter table charm_usage add column if not exists day_turns int not null default 0;
