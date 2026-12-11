@@ -1,3 +1,5 @@
+import { replySegments, shortTime, speakableText, splitSentences } from "/format.js";
+
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -163,6 +165,20 @@ async function refreshHealth() {
     const key = data.has_api_key
       ? "DeepSeek 已连接"
       : "样例模式（未绑定 DeepSeek Key）";
+    // The server is reachable either way; `ok:false` means it answers but is
+    // degraded — today that is a scheduler that stopped making progress, which
+    // means reminders are not being queued. Saying "连不上服务" there would send
+    // someone chasing a network problem that does not exist.
+    if (data.ok === false) {
+      const s = data.scheduler || {};
+      const why =
+        s.consecutive_failures > 0
+          ? `提醒调度连续 ${s.consecutive_failures} 轮失败`
+          : "提醒调度停摆";
+      healthLine.textContent = `服务在线，但${why}`;
+      healthLine.className = "health bad";
+      return;
+    }
     healthLine.textContent = `服务正常 · ${data.model} · ${key}`;
     healthLine.className = data.has_api_key ? "health ok" : "health bad";
   } catch (err) {
@@ -461,11 +477,7 @@ async function speak(text) {
   if (!text) return;
   // Never read a URL aloud: "h t t p s colon slash slash" is worse than silence,
   // and the link is already on screen to tap.
-  const speakable = String(text)
-    .replace(/https?:\/\/\S+/g, "")
-    .replace(/[（(]\s*[)）]/g, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  const speakable = speakableText(text);
   if (!speakable) return;
   const sentences = splitSentences(speakable);
   if (!sentences.length) return;
@@ -504,20 +516,6 @@ async function fetchTts(sentence) {
 }
 
 /** Split on sentence punctuation so the first sentence is spoken right away. */
-function splitSentences(text) {
-  const parts = [];
-  let buffer = "";
-  for (const ch of text) {
-    buffer += ch;
-    if ("。！？!?；;\n".includes(ch) && buffer.trim().length >= 2) {
-      parts.push(buffer.trim());
-      buffer = "";
-    }
-  }
-  if (buffer.trim()) parts.push(buffer.trim());
-  return parts.filter(Boolean).slice(0, 8);
-}
-
 function playBlobAndWait(blob) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
@@ -549,25 +547,21 @@ function playBlobAndWait(blob) {
  */
 function renderReply(text) {
   replyEl.textContent = "";
-  const urlPattern = /https?:\/\/[^\s<>"'，。、；：！？）】」』]+/g;
-  let last = 0;
-  for (const match of String(text).matchAll(urlPattern)) {
-    if (match.index > last) {
-      replyEl.append(document.createTextNode(String(text).slice(last, match.index)));
+  // 切分逻辑在 format.js 里，由测试覆盖；这里只负责把片段挂成节点。
+  // 用 DOM 节点而不是 innerHTML：URL 来自模型刚读过的第三方页面，属于不可信输入。
+  for (const seg of replySegments(text)) {
+    if (seg.type === "text") {
+      replyEl.append(document.createTextNode(seg.value));
+      continue;
     }
-    const href = match[0].replace(/[.,;:!?]+$/, "");
     const a = document.createElement("a");
-    a.href = href;
-    a.textContent = href;
+    a.href = seg.value;
+    a.textContent = seg.value;
     a.target = "_blank";
-    // noreferrer: do not leak the app URL to wherever the link goes.
+    // noreferrer: 不把应用地址泄露给链接指向的站点。
     a.rel = "noopener noreferrer";
     a.className = "reply-link";
     replyEl.append(a);
-    last = match.index + match[0].length;
-  }
-  if (last < String(text).length) {
-    replyEl.append(document.createTextNode(String(text).slice(last)));
   }
 }
 
@@ -922,7 +916,7 @@ function renderSent(rows) {
 
     const when = document.createElement("span");
     when.className = "sent-when";
-    when.textContent = shortSentTime(row.sent_at);
+    when.textContent = shortTime(row.sent_at);
 
     const what = document.createElement("span");
     what.className = "sent-subject";
@@ -938,20 +932,6 @@ function renderSent(rows) {
 }
 
 /** Compact timestamp: same day shows the clock, older adds the date. */
-function shortSentTime(value) {
-  const when = new Date(value);
-  if (Number.isNaN(when.getTime())) return "";
-  const now = new Date();
-  const hm = `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
-  const sameDay =
-    when.getFullYear() === now.getFullYear() &&
-    when.getMonth() === now.getMonth() &&
-    when.getDate() === now.getDate();
-  if (sameDay) return hm;
-  const md = `${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
-  return `${md} ${hm}`;
-}
-
 /**
  * Paired devices. Only a signed-in person can list, add or revoke — a device
  * token deliberately cannot manage its own siblings.
@@ -974,7 +954,9 @@ async function refreshDevices() {
     for (const device of devices) {
       const li = document.createElement("li");
       const label = document.createElement("span");
-      const seen = device.last_seen_at ? `上次使用 ${shortTime(device.last_seen_at)}` : "还没用过";
+      const seen = device.last_seen_at
+        ? `上次使用 ${shortTime(device.last_seen_at) || "未知时间"}`
+        : "还没用过";
       label.textContent = device.revoked
         ? `${device.name || "设备"}（已撤销）`
         : `${device.name || "设备"} · ${seen}`;
@@ -1010,14 +992,6 @@ async function revokeDeviceToken(id, btn) {
     pairLine.textContent = `设备令牌：${err.message || err}`;
     pairLine.className = "health bad";
   }
-}
-
-function shortTime(value) {
-  const when = new Date(value);
-  if (Number.isNaN(when.getTime())) return "未知时间";
-  const mm = String(when.getMonth() + 1).padStart(2, "0");
-  const dd = String(when.getDate()).padStart(2, "0");
-  return `${mm}-${dd}`;
 }
 
 pairBtn?.addEventListener("click", async () => {

@@ -118,8 +118,58 @@ test("a raw request with a literal .. cannot escape the public directory", async
   }
 });
 
-test("an unknown API path is JSON, never the HTML shell", async (t) => {
+test("a missing asset is 404, not the HTML shell", async (t) => {
   const child = start();
+  t.after(() => child.kill("SIGKILL"));
+  await waitForPort(PORT);
+
+  // The SPA fallback is right for a client route but fatal for a module: a
+  // browser that asks for /format.js and gets index.html with status 200 tries
+  // to parse markup as JavaScript, throws, and blanks the whole page. A deploy
+  // missing one file then looks like an unexplained white screen instead of a
+  // 404 naming the path.
+  const missingAsset = await fetch(`http://127.0.0.1:${PORT}/format-missing.js`);
+  assert.equal(missingAsset.status, 404);
+  const text = await missingAsset.text();
+  assert.ok(!text.includes("<html"), "an asset miss must not return the shell");
+
+  // A real file still loads, so the 404 above is not just everything-missing.
+  const asset = await fetch(`http://127.0.0.1:${PORT}/styles.css`);
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get("content-type"), /css/);
+
+  // A client route (no extension) still gets the shell: reloading /settings in
+  // the app must not 404.
+  const route = await fetch(`http://127.0.0.1:${PORT}/settings`);
+  assert.equal(route.status, 200);
+  assert.match(route.headers.get("content-type"), /html/);
+});
+
+test("the page's own module imports all resolve", async (t) => {
+  const child = start();
+  t.after(() => child.kill("SIGKILL"));
+  await waitForPort(PORT);
+
+  // app.js is ES modules loaded by the browser, so a wrong or forgotten import
+  // path only shows up as a blank page. Fetching every import it declares turns
+  // that into a failed test instead of something a person has to notice.
+  const app = await fetch(`http://127.0.0.1:${PORT}/app.js`);
+  assert.equal(app.status, 200);
+  const source = await app.text();
+  const imports = [...source.matchAll(/from\s+["'](\/[^"']+)["']/g)].map((m) => m[1]);
+  assert.ok(imports.length > 0, "app.js should import at least one module");
+  for (const spec of imports) {
+    const res = await fetch(`http://127.0.0.1:${PORT}${spec}`);
+    assert.equal(res.status, 200, `import ${spec} must resolve`);
+    assert.match(
+      res.headers.get("content-type") || "",
+      /javascript/,
+      `import ${spec} must be served as JavaScript, not the HTML shell`
+    );
+  }
+});
+
+test("an unknown API path is JSON, never the HTML shell", async (t) => {  const child = start();
   t.after(() => child.kill("SIGKILL"));
   await waitForPort(PORT);
 

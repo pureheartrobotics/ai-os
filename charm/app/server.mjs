@@ -23,6 +23,8 @@ import { fileURLToPath } from "node:url";
 import { isApiPath, match } from "./src/routes.mjs";
 import { scanAndEnqueue } from "./lib/reminder-scan.mjs";
 import { startMetricsLogging } from "./lib/metrics.mjs";
+import { recordSchedulerStart, recordTick } from "./lib/scheduler-health.mjs";
+import { checkSelfWatch } from "./lib/self-watch.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -108,6 +110,18 @@ async function serveStatic(req, res, pathname) {
       res.end(JSON.stringify({ detail: "not found" }));
       return;
     }
+    // A missing *asset* must not fall back to index.html.
+    //
+    // The SPA fallback is right for a route (/settings, /today), but wrong for
+    // /format.js: the browser gets HTML with status 200, tries to parse it as a
+    // module, fails, and the entire page goes blank — with nothing in the status
+    // code to show for it. A deploy that forgot one file then looks like a
+    // mystery white screen rather than a 404 pointing at the missing path.
+    if (path.extname(pathname)) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("not found");
+      return;
+    }
     try {
       const data = await readFile(path.join(PUBLIC, "index.html"));
       res.writeHead(200, {
@@ -162,11 +176,26 @@ async function tick() {
     if (result.queued.length > 0) {
       log("reminders queued", result.queued.length, "for", result.users, "user(s)");
     }
+    // Recorded after the work, not before: the heartbeat has to answer "did a
+    // scan finish", and a tick that hangs inside its query never gets here.
+    recordTick();
   } catch (e) {
     // A failed tick must never take the server down; the next one retries.
     log("scan failed:", e.message);
+    recordTick({ error: e });
   } finally {
     scanning = false;
+  }
+
+  // 看守看守者。watchdog 读这个服务，服务读它的状态文件；两边都失效才会没人知道。
+  //
+  // 放在扫描之后、并且自己吞掉异常：数据库挂掉时扫描必然失败，而这正是最需要
+  // 确认「还有没有人在看」的时刻。不能因为扫描失败就连这一项也跳过。
+  try {
+    const result = await checkSelfWatch();
+    if (result.alerted) log("self-watch:", result.reason);
+  } catch (e) {
+    log("self-watch failed:", e.message);
   }
 }
 
@@ -176,6 +205,7 @@ function startScheduler() {
     log("scheduler disabled");
     return;
   }
+  recordSchedulerStart({ intervalMs: SCAN_INTERVAL_MS });
   schedulerTimer = setInterval(tick, SCAN_INTERVAL_MS);
   // Run once at boot so a restart catches up immediately instead of waiting a
   // full interval.

@@ -18,6 +18,8 @@ import * as egress from "./egress.mjs";
 import { createTaint, mayUseWebTools, taintIfSuspicious } from "./taint.mjs";
 import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs";
 import { recordModelCall } from "./metrics.mjs";
+import { schedulerHealth } from "./scheduler-health.mjs";
+import { watchdogHealth } from "./watchdog-health.mjs";
 import { sendMail, sendConfig } from "./mail-send.mjs";
 import { appendMessage, recentMessages, trimHistory } from "./history.mjs";
 import { confirmationLine, matchApprovalIntent, scopeForIntent } from "./confirm.mjs";
@@ -102,13 +104,32 @@ export function wantsWebTools(text) {
 }
 
 export function healthPayload() {
+  // `ok` must mean "it works", not just "the process answers HTTP".
+  //
+  // The scheduler is why this machine exists: if its ticks stop, reminders stop,
+  // and the failure is invisible — the port is open and every request succeeds.
+  // A degraded scheduler therefore makes the whole health check fail, so the
+  // watchdog reports it instead of the user finding out by not being woken up.
+  //
+  // On the serverless deployment nothing ever records a tick, so the scheduler
+  // reports itself as disabled rather than broken.
+  const scheduler = schedulerHealth();
+  // 看守看守者：watchdog 停了也是一种故障，而且它自己说不出话。这里只做展示，
+  // 判定由 self-watch 负责发信。
+  //
+  // 刻意不并进 `ok`：watchdog 恢复后的第一次探测会发现自己的状态文件已经过期，
+  // 如果这算进 `ok`，它就会把「charm-server 异常」报出来——把一份关于自己的
+  // 诊断记在别人头上。
+  const watchdog = watchdogHealth();
   return {
-    ok: true,
+    ok: scheduler.ok,
     model: MODEL,
     has_api_key: KEY_AVAILABLE,
     sample_mode: !KEY_AVAILABLE,
     storage: "database",
     search_tools: true,
+    scheduler,
+    watchdog,
   };
 }
 

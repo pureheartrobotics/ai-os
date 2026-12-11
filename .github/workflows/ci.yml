@@ -92,6 +92,32 @@ jobs:
           done
           echo "shell scripts parse"
 
+      # 守护检查的价值全在「什么时候发信」：漏报等于没有告警，重复发信会被静音。
+      # 用例覆盖首次告警、同一故障不重复、恢复只发一次、故障项变化要重新告警。
+      - name: Watchdog tests
+        run: node --test charm/deploy/test-watchdog.mjs
+
+      # cron 条目的解释器必须是装好的那个绝对路径。写成 `command -v node` 时，
+      # 官方 tar 包装在 /usr/local/bin 而 sudo 的 PATH 里没有它，条目就会变成
+      # 空的解释器——任务永远不跑，也永远不会有人知道。CI 里没有那台机器的 PATH，
+      # 所以这条只能断言写法：排期的每一行都必须从 $NODE_BIN 展开。
+      - name: Cron entries pin an absolute interpreter
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          src = pathlib.Path("charm/deploy/bootstrap.sh").read_text(encoding="utf-8")
+          if "NODE_BIN=" not in src:
+              print("::error file=charm/deploy/bootstrap.sh::缺少 NODE_BIN，cron 条目可能没有解释器")
+              sys.exit(1)
+          # 排期行里的解释器必须从 $NODE_BIN 展开，不能是 `command -v node`。
+          # 备份那行直接调脚本（有自己的 shebang），不在此列。
+          bad = [l for l in src.splitlines()
+                 if "echo" in l and "charm-watchdog.mjs" in l and "$NODE_BIN" not in l]
+          for l in bad:
+              print(f"::error file=charm/deploy/bootstrap.sh::排期行没有使用 $NODE_BIN: {l.strip()}")
+          sys.exit(1 if bad else 0)
+          PY
+
   lint:
     name: syntax and docs
     runs-on: ubuntu-latest

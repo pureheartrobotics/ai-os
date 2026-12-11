@@ -131,11 +131,17 @@ sudo chmod +x /usr/local/bin/charm-backup
 sudo -u charm /usr/local/bin/charm-backup /var/backups/charm
 ```
 
-建议加进 crontab（每日 03:20，保留 14 天）：
+建议加进 `charm` 用户自己的 crontab（每日 03:20，保留 14 天）：
+
+```bash
+sudo crontab -u charm -e
+```
 
 ```cron
+# 五段式：这是用户 crontab，不能再写用户名。抄成六段（/etc/cron.d 格式）会让
+# cron 把 `charm` 当成命令去执行，任务静默失败。
 # 日志放在备份目录里：charm 用户不能写 /var/log，重定向失败会让整条 cron 静默不执行。
-20 3 * * * charm /usr/local/bin/charm-backup /var/backups/charm >> /var/backups/charm/backup.log 2>&1
+20 3 * * * /usr/local/bin/charm-backup /var/backups/charm >> /var/backups/charm/backup.log 2>&1
 ```
 
 **备份没验证过等于没有备份**。脚本本身有一组测试（用桩程序，不需要真 Postgres）：
@@ -154,7 +160,103 @@ psql -d charm_restore_check -c 'select count(*) from charm_profile'
 dropdb charm_restore_check
 ```
 
-## 6. 观测
+## 6. 守护检查（watchdog）
+
+服务自己出问题时，必须有人被告知，而不是等你发现用不了。`watchdog.mjs` 由 cron 每 5 分钟
+跑一次，检查四项：
+
+| 检查 | 判定 |
+| --- | --- |
+| `charm-server` | `/health` 返回 200，且 `ok !== false` **且调度器在推进** |
+| `voice-gateway` | `/health` 返回 200 且 `ok !== false`（127.0.0.1:8790） |
+| 磁盘 | 根分区剩余 ≥ 20%（`CHARM_MIN_FREE_DISK_PCT`） |
+| 备份 | 最新 dump 不超过 48 小时（`CHARM_MAX_BACKUP_AGE_H`） |
+
+第一条比「端口开着」严格，因为提醒是这台机器存在的主要理由。一个卡住的调度器
+（await 永不返回、连接池耗尽）照样能让 `/health` 回 200，而提醒已经停了——用户那边
+只是「今天没叫我」，听起来像运气，不像故障。
+
+服务端为此维护一个心跳：每次 tick **完成后**才记录时间。超过三个扫描间隔没有完成的
+tick，`/health` 就返回 `ok:false`，并在 `scheduler` 字段里说明停了多久。刻意关掉调度
+（`CHARM_SCHEDULER=0`）不算故障，会报成 `enabled:false`。
+
+**只在状态变化时发信**，持续故障每 6 小时重提一次，故障项集合变化时也立即重发——
+否则「网关坏了」的告警会把随后「磁盘写满」的那封吃掉。发信复用已有 SMTP 凭据。
+
+```bash
+sudo install -m 755 deploy/watchdog.mjs /usr/local/bin/charm-watchdog.mjs
+
+# 扩展名不能省：Node 靠 .mjs 才按 ES 模块解析，去掉就变 CommonJS 直接报错，
+# 而 cron 的输出只进日志，没人会看到。
+#
+# 解释器写绝对路径，不要用 `command -v node`：cron 不继承登录 shell 的 PATH，
+# 而官方 tar 包装在 /usr/local/bin（不在 sudo 的 secure_path 里）。取值取错，
+# 条目会变成没有解释器的空行——任务永远不跑，也永远不会有人知道。
+NODE_BIN="$(command -v node)"
+sudo crontab -u charm -l | grep -q charm-watchdog || \
+  ( sudo crontab -u charm -l; \
+    echo "*/5 * * * * $NODE_BIN /usr/local/bin/charm-watchdog.mjs >> /var/backups/charm/watchdog.log 2>&1" \
+  ) | sudo crontab -u charm -
+
+# 先试跑：0 = 一切正常，1 = 发现了故障并已告警（也是正常工作），2 = 脚本自身出错
+sudo -u charm "$NODE_BIN" /usr/local/bin/charm-watchdog.mjs; echo "退出码 $?"
+```
+
+`bootstrap.sh` 会自动完成上面这些，并且当场试跑一次——写了 cron 行不等于它跑得起来。
+
+不真发信、只看会发什么内容：
+
+```bash
+sudo -u charm CHARM_WATCHDOG_DRY_RUN=1 "$NODE_BIN" /usr/local/bin/charm-watchdog.mjs
+```
+
+它自己读 `/etc/charm/charm.env`——cron 不继承登录 shell，拿不到 SMTP 凭据和所有者令牌时
+`sendMail` 会以 `send-disabled` 静默返回，检查逻辑再对也一封发不出去。
+
+测试用桩，不需要真服务：
+
+```bash
+node charm/deploy/test-watchdog.mjs
+```
+
+### 6.1 看守看守者
+
+watchdog 靠 cron 启动，它最大的弱点就是它自己：cron 停了、条目被改坏、脚本崩了，
+它就不再检查任何东西，而那段时间里一切看起来都正常。**一个从不运行的守护检查比没有
+更糟**，因为它让人以为有人在看。
+
+所以两边互相看着：
+
+| 方向 | 谁看谁 | 怎么知道 |
+| --- | --- | --- |
+| 正常 | watchdog 读服务 `/health` | 发现问题发信 |
+| 反向 | 服务读 watchdog 的状态文件 | 太久没跑就自己发信 |
+
+watchdog 每轮（无论健康与否）把 `lastRunAt` 写进 `/var/backups/charm/watchdog.json`，
+`charm-server` 每个调度 tick 读一次，超过 20 分钟没动就发信「Charm 自检已停止」，
+并在恢复后发「Charm 自检恢复运行」。持续停摆每 6 小时重提一次。
+
+不会互等死锁：watchdog 读的是 HTTP 接口，服务读的是一个 JSON 文件。
+
+判定上的几个刻意选择：
+
+- **状态文件不存在 = 健康**。托管形态没有 watchdog，报成故障等于每次部署都不停发信。
+- **文件内容坏了 = 健康**。可能只是写到一半；误报会训练人忽略告警。
+- **不并进 `/health` 的 `ok`**。watchdog 恢复后第一次探测会发现自己文件过期，
+  算进 `ok` 就会把一份关于自己的诊断记成「charm-server 异常」。字段照常输出，供人看。
+
+手动模拟一次：
+
+```bash
+# 把运行时间调旧，等一个 tick
+sudo python3 -c "
+import json; p='/var/backups/charm/watchdog.json'
+d=json.load(open(p)); d['lastRunAt']=0; json.dump(d,open(p,'w'))"
+sleep 35
+sudo journalctl -u charm-server -n 20 | grep self-watch   # → self-watch: stale
+```
+
+## 7. 观测
 
 服务每 `CHARM_METRICS_INTERVAL_MS`（默认 60 秒）往 journald 打一行 JSON，也能按需拉取。
 
@@ -186,7 +288,7 @@ curl -s -H "x-charm-internal: $CHARM_INTERNAL_TOKEN" \
 
 `CHARM_METRICS_INTERVAL_MS=0` 可关掉周期日志；内部端点仍然可用。
 
-## 7. 常驻服务多了什么
+## 8. 常驻服务多了什么
 
 | 能力 | 无服务器 | 本部署 |
 | --- | --- | --- |
@@ -198,7 +300,7 @@ curl -s -H "x-charm-internal: $CHARM_INTERNAL_TOKEN" \
 调度器与网关**都**能领取提醒，且都是 compare-and-swap，所以同时运行不会重复播报——
 测试 `charm/app/test/reminder-outbox.test.mjs` 专门覆盖了这个竞争。
 
-## 8. 与托管形态并存
+## 9. 与托管形态并存
 
 `charm/app/api/**` 原样保留了无服务器入口。两套可以同时跑（各自连自己的库，或共用同一个
 Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）。
@@ -206,7 +308,7 @@ Postgres 但只让其中一套跑调度器：另一套设 `CHARM_SCHEDULER=0`）
 不要两套都连同一个库又都开调度器又都开网关——虽然领取是原子的不会重复播报，但会在审计里
 留下两倍的扫描痕迹，排查时容易误判。
 
-## 9. 回滚
+## 10. 回滚
 
 服务挂了就把 Caddy 指回托管域名，或直接 `systemctl stop charm-server`。
 数据在 Postgres 里，与托管形态的 `DATABASE_URL` 是同一套 schema，可以互导。
