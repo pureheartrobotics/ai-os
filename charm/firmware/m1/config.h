@@ -37,10 +37,13 @@
 // ---------- NS4150B 功放使能（高有效，硬件必须有 100 kΩ 下拉防爆音） ----------
 #define PA_EN 48
 
-// ---------- 屏幕 ST7789（SPI2） ----------
+// ---------- 屏幕 ST7789VW（SPI2，7 针无 CS 模组：27.78×39.22 mm） ----------
+// 排针定义（2.54 mm 1×7P）：1:GND 2:VCC(3V3) 3:SCL 4:SDA 5:RES 6:DC 7:BLK
+// 无 CS 脚时 ST7789VW 必须跑 SPI_MODE3（见 build.sh）；
+// BLK 脚悬空为亮、拉低灭屏，硬件经 AO3400A NMOS(Q2) 接地：GPIO 13=LOW 亮屏，HIGH 息屏。
 #define LCD_SCLK 12
 #define LCD_MOSI 11
-#define LCD_CS 10
+#define LCD_CS -1
 #define LCD_DC 9
 #define LCD_RST 14
 #define LCD_BL 13
