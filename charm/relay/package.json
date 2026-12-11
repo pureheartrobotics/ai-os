@@ -1,0 +1,13 @@
+{
+  "name": "charm-relay",
+  "private": true,
+  "type": "module",
+  "description": "模型中转：平台密钥只存在这里，租户拿自己的令牌换访问。",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

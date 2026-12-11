@@ -104,7 +104,152 @@ function allocatePorts(ids, preferredApp) {
   return { app, gw };
 }
 
-async function create(id, { name = "", port = 0, tz = "480", deepseekKey = "", mailUser = "", mailHost = "", mailPassword = "", smtpHost = "", smtpPort = "", mailOwner = "" } = {}) {
+/**
+ * 把一份**已经存在**的部署收养成一个租户。
+ *
+ * 和 `create` 的区别只有三点，但每一点都不能省：
+ *   1. 数据库用现有的那个（不建 `charm_<id>`），数据原样留着；
+ *   2. 所有者令牌沿用原来的（用户的浏览器里存着它，换掉等于把所有人踢出去）；
+ *   3. 端口沿用原来的（nginx 不用改，出问题时回退也简单）。
+ *
+ * 邮箱**照常继承**——这里没有「第二个租户」的风险，因为被收养的就是原来那个人，
+ * 这份配置本来就是他的。`create` 里禁止继承是因为那是新用户。
+ */
+async function adopt(id, { name = "", dbName, port, gwPort, from = LEGACY_ENV } = {}) {
+  assertId(id);
+  mkdirSync(TENANT_DIR, { recursive: true });
+
+  const source = readEnvFile(from);
+  if (!source.DATABASE_URL) throw new Error(`${from} 里没有 DATABASE_URL，无法收养`);
+  if (!source.CHARM_OWNER_TOKEN) throw new Error(`${from} 里没有 CHARM_OWNER_TOKEN，无法收养`);
+
+  const dbMatch = /\/([a-z0-9_]+)(?:\?|$)/.exec(source.DATABASE_URL);
+  const adoptedDb = dbName || dbMatch?.[1];
+  if (!adoptedDb) throw new Error("无法从 DATABASE_URL 判断数据库名，请用 --db 指定");
+
+  const exists = sqlAsPostgres(`select 1 from pg_database where datname = '${adoptedDb}'`).trim();
+  if (!exists) throw new Error(`数据库 ${adoptedDb} 不存在。收养只接管已有数据，不会新建库。`);
+
+  const app = Number(port) || Number(source.PORT) || 8787;
+  const gw = Number(gwPort) || Number(source.CHARM_GATEWAY_PORT) || 8790;
+
+  // 端口冲突检查：除了旧的 charm-server / charm-gateway，别人不该占着。
+  // 这两个就是我们要替换掉的，所以允许。
+  if (portBusy(app)) {
+    const owner = portOwner(app);
+    if (!/charm-server|charm-gateway/.test(owner)) {
+      throw new Error(`端口 ${app} 被别的进程占着（${owner || "未知"}），先停掉它再收养`);
+    }
+    console.log(`端口 ${app} 当前由 ${owner} 占用——正是要替换的旧单元，继续`);
+  }
+
+  // 中转令牌：平台密钥不进租户，换成只属于这个人的一把。
+  const { relayUrl, relayToken } = issueRelayToken(id);
+
+  const lines = [
+    `# 租户 ${id}：由 ${from} 收养而来。`,
+    `# 数据在原库里没动过；令牌、邮箱都沿用原来的。`,
+    `CHARM_TENANT_ID=${id}`,
+    `PORT=${app}`,
+    `CHARM_GATEWAY_PORT=${gw}`,
+    `HOST=127.0.0.1`,
+    `NODE_ENV=production`,
+    `CHARM_API_BASE=http://127.0.0.1:${app}`,
+    `DATABASE_URL=${source.DATABASE_URL}`,
+    `CHARM_OWNER_TOKEN=${source.CHARM_OWNER_TOKEN}`,
+    `CHARM_INTERNAL_TOKEN=${source.CHARM_INTERNAL_TOKEN}`,
+    `CHARM_TZ_OFFSET_MINUTES=${source.CHARM_TZ_OFFSET_MINUTES || "480"}`,
+    "",
+    // 平台密钥**不进这里**：改成从中转站换一个只属于这个人的令牌。
+    //
+    // 原来这里直接复制 `DEEPSEEK_API_KEY`，意味着一处泄漏（备份、误传、某人自己的
+    // 疏忽）就等于平台密钥泄漏，而平台密钥能花光整个账号的钱。现在租户拿到的是
+    // `relay_…`，只在本机有效、可单独吊销、有额度上限。
+    `DEEPSEEK_BASE_URL=${relayUrl}`,
+    `DEEPSEEK_API_KEY=${relayToken}`,
+    "",
+    `MAIL_IMAP_USER=${source.MAIL_IMAP_USER || ""}`,
+    `MAIL_IMAP_HOST=${source.MAIL_IMAP_HOST || ""}`,
+    `MAIL_IMAP_PASSWORD=${source.MAIL_IMAP_PASSWORD || ""}`,
+    `MAIL_SMTP_HOST=${source.MAIL_SMTP_HOST || ""}`,
+    `MAIL_SMTP_PORT=${source.MAIL_SMTP_PORT || ""}`,
+    `CHARM_MAIL_OWNER_EMAIL=${source.CHARM_MAIL_OWNER_EMAIL || ""}`,
+    `MAIL_ALLOW_MODEL=${source.MAIL_ALLOW_MODEL || "0"}`,
+    `MAIL_ALLOW_SEND=${source.MAIL_ALLOW_SEND || "0"}`,
+    "",
+  ];
+  const envPath = tenantEnvPath(id);
+  writeFileSync(envPath, lines.join("\n"), { mode: 0o600 });
+  chmodSync(envPath, 0o600);
+  run("chown", ["root:root", envPath]);
+  console.log(`已写 ${envPath}（app=${app} gw=${gw} db=${adoptedDb}）`);
+
+  run("systemctl", ["daemon-reload"]);
+  console.log("");
+  console.log(`租户 ${id} 已就绪，但**旧服务还在跑**。切换顺序：`);
+  console.log(`  1. systemctl stop charm-server charm-gateway`);
+  console.log(`  2. systemctl disable charm-server charm-gateway`);
+  console.log(`  3. systemctl enable --now charm-tenant@${id} charm-tenant-gw@${id}`);
+  console.log(`  4. curl http://127.0.0.1:${app}/health`);
+  console.log(`旧单元刻意不自动停：中途失败时线上仍然是活的，可以先回退。`);
+}
+
+/** 端口上有没有人在听。 */
+function portBusy(port) {
+  try {
+    const out = run("ss", ["-tlnH", `sport = :${port}`], { encoding: "utf8" });
+    return out.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 给这个租户签发一个中转令牌，并返回中转地址。
+ *
+ * 为什么由这里签发而不是让人手工跑一遍：创建租户时必须拿到一个能用的令牌，否则
+ * 起来就是个退化实例（缺密钥会拒绝启动）。让步骤自动完成，失败也能在这里报清楚。
+ *
+ * 中转不可用时不静默跳过——那会让租户拿到空密钥、启动即失败，而错误信息指向
+ * 「配置不完整」，排查会往完全错误的方向走。
+ */
+function issueRelayToken(tenantId) {
+  const relayUrl = (process.env.CHARM_RELAY_URL || "http://127.0.0.1:8795").trim();
+  const tool = "/opt/charm/charm/relay/relay-token.mjs";
+  if (!existsSync(tool)) {
+    throw new Error(
+      `找不到 ${tool}：中转未安装。租户必须走中转，不能把平台密钥复制进它的 env。`
+    );
+  }
+  const out = run("node", [tool, "issue", tenantId], { encoding: "utf8" });
+  const m = /^token=(.+)$/m.exec(out);
+  if (!m) throw new Error(`签发中转令牌失败：${out.slice(0, 200)}`);
+  return { relayUrl, relayToken: m[1].trim() };
+}
+
+/** 谁占着这个端口。返回 systemd 单元名（不是进程名）。
+ *
+ * `ss` 报的是 `node`，靠进程名分不出这是 charm-server 还是别的 node 进程。
+ * 真正要看的是这个 pid 属于哪个 unit——那才是「能不能停」的依据。
+ */
+function portOwner(port) {
+  try {
+    const out = run("bash", [
+      "-c",
+      `ss -tlnpH 'sport = :${port}' 2>/dev/null | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2`,
+    ]).trim();
+    if (!out) return "";
+    const unit = run("bash", [
+      "-c",
+      `cat /proc/${out}/cgroup 2>/dev/null | grep -oE '[a-z-]+\\.service' | head -1`,
+    ]).trim();
+    return unit || `pid ${out}`;
+  } catch {
+    return "";
+  }
+}
+
+async function create(id, { name = "", port = 0, tz = "480", mailUser = "", mailHost = "", mailPassword = "", smtpHost = "", smtpPort = "", mailOwner = "" } = {}) {
   assertId(id);
   mkdirSync(TENANT_DIR, { recursive: true });
 
@@ -117,6 +262,17 @@ async function create(id, { name = "", port = 0, tz = "480", deepseekKey = "", m
   // 已有值一律复用：重跑 create 不该把某人的令牌或密钥悄悄换掉。
   const ownerToken = previous.CHARM_OWNER_TOKEN || randomBytes(32).toString("base64url");
   const internalToken = previous.CHARM_INTERNAL_TOKEN || randomBytes(32).toString("base64url");
+
+  // 中转令牌：已经有了就复用，没有才签发。
+  //
+  // 复用的是「这个人的 env 里已经写着的那个」。重跑 create 时再签一把会让旧令牌
+  // 留在中转库里没人用，而新令牌又没进任何正在运行的进程。
+  const relayUrl = (process.env.CHARM_RELAY_URL || "http://127.0.0.1:8795").trim();
+  let relayToken = previous.DEEPSEEK_API_KEY || "";
+  if (!relayToken.startsWith("relay_")) {
+    // 旧值可能是平台密钥（历史遗留）。**不沿用它**，重新签一把。
+    relayToken = issueRelayToken(id).relayToken;
+  }
 
   // 1) 数据库
   const exists = sqlAsPostgres(`select 1 from pg_database where datname = '${dbName}'`).trim();
@@ -149,7 +305,6 @@ async function create(id, { name = "", port = 0, tz = "480", deepseekKey = "", m
   //     租户读到第一个人的收件箱——那正是隔离要防的事。
   //
   // 时区算个人键而不是平台键：它决定「明天」「早上七点半」是几点，跟着人走。
-  const platformKey = (name) => previous[name] || legacy[name] || "";
 
   const lines = [
     `# 租户 ${id}：这个文件只属于这一个人。`,
@@ -167,9 +322,10 @@ async function create(id, { name = "", port = 0, tz = "480", deepseekKey = "", m
     `CHARM_INTERNAL_TOKEN=${internalToken}`,
     `CHARM_TZ_OFFSET_MINUTES=${previous.CHARM_TZ_OFFSET_MINUTES || tz}`,
     "",
-    "# DeepSeek：方案 2 是平台统一付费，所以默认继承平台那份 key。",
-    "# 要让这个人用自己的额度，把它改成他自己的即可。",
-    `DEEPSEEK_API_KEY=${platformKey("DEEPSEEK_API_KEY") || deepseekKey}`,
+    "# DeepSeek：走中转。这里只是一个只属于这个人的 relay 令牌，",
+    "# 不是平台密钥——平台密钥只在 /etc/charm/relay.env 里，租户进程看不到。",
+    `DEEPSEEK_BASE_URL=${relayUrl}`,
+    `DEEPSEEK_API_KEY=${relayToken}`,
     "",
     "# 邮箱：**属于这个人，不继承**。留空则邮件功能对他关闭——",
     "# 安全默认是「没有邮箱」，而不是「用上一个人的邮箱」。",
@@ -283,8 +439,14 @@ try {
       mailUser: valueOf("--mail-user"),
       mailPassword: valueOf("--mail-password"),
       mailOwner: valueOf("--mail-owner"),
-      // 平台 key 默认继承旧的（方案 2 统一付费），可显式覆盖。
-      deepseekKey: valueOf("--deepseek-key"),
+    });
+  } else if (cmd === "adopt") {
+    await adopt(arg, {
+      name: valueOf("--name"),
+      dbName: valueOf("--db"),
+      port: valueOf("--port"),
+      gwPort: valueOf("--gw-port"),
+      from: valueOf("--from") || LEGACY_ENV,
     });
   } else if (cmd === "list") list();
   else if (["start", "stop", "restart"].includes(cmd)) systemctlAll(cmd, arg);
@@ -292,8 +454,10 @@ try {
   else {
     console.log(`用法：
   node tenant.mjs create <id> [--name 显示名] [--port 8787]
-                              [--deepseek-key sk-...] [--mail-user a@b.c]
+                              [--mail-user a@b.c]
                               [--mail-password xxx] [--mail-owner a@b.c]
+  node tenant.mjs adopt <id> [--db 库名] [--port 8787] [--gw-port 8790]
+                              [--from /etc/charm/charm.env]
   node tenant.mjs list
   node tenant.mjs start|stop|restart <id>
   node tenant.mjs remove <id> [--keep-data]`);

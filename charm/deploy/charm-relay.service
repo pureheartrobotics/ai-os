@@ -1,0 +1,52 @@
+[Unit]
+# 模型中转：平台密钥只在这一个进程里。
+#
+# 为什么单独一个单元：它握着能花光整个账号的密钥，所以必须能被单独观察、
+# 单独停止、单独轮换。混在任何一个租户进程里都会让这个边界消失。
+Description=Charm model relay (holds the platform key)
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=charm
+Group=charm
+WorkingDirectory=/opt/charm/charm/relay
+
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=CHARM_RELAY_PORT=8795
+# 只监听回环：租户全在本机，中转没有理由对外。
+Environment=CHARM_RELAY_HOST=127.0.0.1
+# 平台密钥与令牌库地址。这个文件只有 root 可读，租户进程看不到它。
+EnvironmentFile=/etc/charm/relay.env
+
+ExecStart=/usr/bin/env node server.mjs
+
+Restart=always
+RestartSec=3
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryMax=300M
+
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=charm-relay
+
+[Install]
+WantedBy=multi-user.target
