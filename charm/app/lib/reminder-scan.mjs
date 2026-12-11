@@ -20,6 +20,7 @@
 import { sql } from "./db.mjs";
 import { claimDueReminders } from "./reminders.mjs";
 import { recordRemindersQueued } from "./metrics.mjs";
+import { attachBriefToAnnouncement, wantsBrief } from "./reminder-brief.mjs";
 
 /** How long an announcement waits for a client before it is dropped as stale. */
 export const ANNOUNCEMENT_TTL_MS = 30 * 60 * 1000;
@@ -88,8 +89,16 @@ export async function scanAndEnqueue({ now = new Date(), offsetMinutes = 480, li
     // gets this reminder" rather than two that can disagree.
     const claimed = await claimDueReminders(userKey, { now, offsetMinutes });
     for (const reminder of claimed) {
-      await enqueueAnnouncement(userKey, reminder);
+      const announcementId = await enqueueAnnouncement(userKey, reminder);
       queued.push({ userKey, id: reminder.id, text: reminder.text });
+
+      // The alert is already queued, so the user hears it on time. The brief is
+      // filled in behind the scenes: it involves a web search, and making the
+      // reminder wait for that would mean it fires late — the one thing a
+      // reminder must not do. Failures leave brief_status alone and are invisible.
+      if (wantsBrief(reminder.text)) {
+        void attachBriefToAnnouncement(announcementId, reminder.text).catch(() => {});
+      }
     }
   }
 
@@ -106,7 +115,8 @@ export async function scanAndEnqueue({ now = new Date(), offsetMinutes = 480, li
 export async function listAnnouncements(userKey, { limit = MAX_ANNOUNCEMENTS_PER_USER } = {}) {
   const cutoff = new Date(Date.now() - ANNOUNCEMENT_TTL_MS).toISOString();
   const rows = await sql(
-    `select id, reminder_id, text, due_at, repeat_label, delivered_at, created_at
+    `select id, reminder_id, text, due_at, repeat_label, delivered_at, created_at,
+            brief, brief_status
      from charm_reminder_outbox
      where user_key = $1 and created_at >= $2
      order by created_at desc
@@ -121,6 +131,11 @@ export async function listAnnouncements(userKey, { limit = MAX_ANNOUNCEMENTS_PER
     repeat_label: row.repeat_label || "",
     delivered: Boolean(row.delivered_at),
     created_at: row.created_at,
+    // The brief is filled in after the alert is queued, so it can legitimately
+    // arrive after `delivered` is true. The client shows it when it appears
+    // rather than treating delivery as the end of the announcement.
+    brief: Array.isArray(row.brief) ? row.brief : [],
+    brief_status: row.brief_status || "",
   }));
 }
 

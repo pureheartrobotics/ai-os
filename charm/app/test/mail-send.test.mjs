@@ -61,10 +61,11 @@ test("missing pieces are refused with a reason, not a generic failure", () => {
   assert.equal(validateDraft({ to: "a@b.com", subject: "s", body: "" }).reason, "empty-body");
 });
 
-test("sending to yourself is refused", () => {
-  const bad = validateDraft({ to: SENDER, subject: "s", body: "b" }, { sender: SENDER });
-  assert.equal(bad.ok, false);
-  assert.equal(bad.reason, "self-send");
+test("sending to yourself is allowed", () => {
+  // "mail me that link" is a normal request for a personal assistant, and there
+  // is no loop risk: the assistant cannot read bodies or reply to mail.
+  const ok = validateDraft({ to: SENDER, subject: "s", body: "b" }, { sender: SENDER });
+  assert.equal(ok.ok, true);
 });
 
 test("sending is off unless the operator turns it on", () => {
