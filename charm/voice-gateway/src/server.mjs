@@ -29,7 +29,12 @@ import {
   synthesizePcm,
 } from "./codec.mjs";
 
-const PORT = Number(process.env.PORT || 8790);
+// 端口：优先读自己的键。
+//
+// app 和网关用的是同一个 env 文件（一个人的全部配置），而 app 读 `PORT`。
+// 如果这里也只看 `PORT`，网关会去抢 app 的端口，报 EADDRINUSE——所以网关认
+// `CHARM_GATEWAY_PORT`，`PORT` 只作为单实例部署时的兜底。
+const PORT = Number(process.env.CHARM_GATEWAY_PORT || process.env.PORT || 8790);
 const DEEPSEEK_API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 const DEEPSEEK_BASE = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/$/, "");
 const MODEL = process.env.CHARM_MODEL || "deepseek-flash";

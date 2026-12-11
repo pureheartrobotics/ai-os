@@ -62,6 +62,12 @@ function start(script, port, overrides = {}) {
       CHARM_SCAN_INTERVAL_MS: "600000",
       CHARM_METRICS_INTERVAL_MS: "0",
       CHARM_ACCESS_LOG: "0",
+      // 启动时会校验必填配置：生产模式缺一项就拒绝启动。这个文件测的是身份守卫，
+      // 不是配置校验，所以把必需项显式给齐——否则测试会因为「启动失败」而失败，
+      // 看起来像身份逻辑坏了。
+      CHARM_OWNER_TOKEN: "test-owner-token-0123456789abcdef",
+      CHARM_INTERNAL_TOKEN: "test-internal-token-0123456789",
+      DEEPSEEK_API_KEY: "sk-test-0123456789abcdef",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

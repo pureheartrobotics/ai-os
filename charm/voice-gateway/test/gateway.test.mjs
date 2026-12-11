@@ -1056,3 +1056,55 @@ async function waitFor(predicate, timeoutMs = 8000) {
   }
   throw new Error("timeout waiting for condition");
 }
+
+test("网关认 CHARM_GATEWAY_PORT，不抢 app 的 PORT", async (t) => {
+  // 一个人只有一个 env 文件（数据库、端口、密钥、邮箱都在里面），而 app 读 PORT。
+  // 如果网关也只看 PORT，它会去抢 app 的端口，报 EADDRINUSE——真机上表现为
+  // 「app 起不来」或者「网关起不来」，而且两个服务各自看日志才发现。
+  const { server } = startMockUpstream();
+  server.listen(MOCK_PORT);
+  await once(server, "listening");
+
+  const appPort = 18787; // 假装这是 app 的端口
+  const gwPort = 18788;
+  const child = spawn(process.execPath, [SERVER], {
+    env: gatewayEnv({ PORT: String(appPort), CHARM_GATEWAY_PORT: String(gwPort) }),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+    server.close();
+  });
+
+  // 等到网关在自己声明的端口上应答
+  const deadline = Date.now() + 15_000;
+  let up = false;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${gwPort}/health`);
+      if (res.ok) {
+        up = true;
+        break;
+      }
+    } catch {
+      /* 还没起来 */
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  assert.equal(up, true, `网关应当在 CHARM_GATEWAY_PORT=${gwPort} 上应答`);
+
+  // 而且不该占住 app 的端口
+  let tookAppPort = false;
+  try {
+    const res = await fetch(`http://127.0.0.1:${appPort}/health`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    tookAppPort = res.ok;
+  } catch {
+    tookAppPort = false;
+  }
+  assert.equal(tookAppPort, false, "网关不能占用 app 的 PORT");
+
+  const body = await (await fetch(`http://127.0.0.1:${gwPort}/health`)).json();
+  assert.equal(body.service, "charm-voice-gateway");
+});

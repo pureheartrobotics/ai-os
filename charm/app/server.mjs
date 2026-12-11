@@ -26,6 +26,7 @@ import { runBriefings } from "./lib/briefing.mjs";
 import { startMetricsLogging } from "./lib/metrics.mjs";
 import { recordSchedulerStart, recordTick } from "./lib/scheduler-health.mjs";
 import { checkSelfWatch } from "./lib/self-watch.mjs";
+import { validateConfig, configSummary } from "./lib/config.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -260,6 +261,26 @@ async function shutdown(signal) {
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+
+/**
+ * 启动前校验配置。
+ *
+ * 为什么必须在这里拦：缺 DEEPSEEK_API_KEY 时整套代码不会报错，它会静默退到「样例
+ * 模式」——用户看到的是一段编出来的回答，而不是错误。真实踩到过：密钥填错了键名、
+ * 服务和网页都「正常」，只有回答是假的。
+ *
+ * 生产环境缺必填项直接退出；非生产只打警告，否则本地跑测试要真密钥。
+ */
+const configCheck = validateConfig();
+log("config:", configSummary());
+if (configCheck.warnings.length) {
+  for (const warning of configCheck.warnings) log("config warning:", warning);
+}
+if (!configCheck.ok) {
+  for (const problem of configCheck.problems) console.error("[charm] config problem:", problem);
+  console.error("[charm] 配置不完整，拒绝启动（缺项见上）。");
+  process.exit(1);
+}
 
 server.listen(PORT, HOST, () => {
   log(`listening on http://${HOST}:${PORT}`);
