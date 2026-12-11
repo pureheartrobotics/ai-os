@@ -23,6 +23,12 @@ begin
 end
 $$;
 
+-- BYPASSRLS 只跳过行级策略，不跳过表权限。
+-- 少了下面两条 grant，调用 charm_device_owner / charm_pairing_owner 时会直接抛
+-- `permission denied for table charm_devices`，把本该 401 的认证请求打成 500。
+grant usage on schema public to charm_auth;
+grant select on charm_devices, charm_pairing_codes to charm_auth;
+
 -- ---------- 2. 认证用的窄口子 ----------
 --
 -- RLS 打开后认证自己也撞墙：要判断「这个设备令牌属于谁」必须跨用户查，但那一刻
@@ -30,8 +36,9 @@ $$;
 --
 -- 这两个函数只回答一个问题：这把钥匙属于谁。输入哈希，输出 user_key，读不到任何
 -- 内容，也改不了任何东西。search_path 固定，防止被注入同名对象劫持。
-set role charm_auth;
-
+--
+-- 由超级用户创建再把所有权交给 charm_auth（而不是 set role charm_auth 后建）：
+-- Postgres 15+ 默认收回了 PUBLIC 在 public 模式上的 CREATE，直接 set role 会失败。
 create or replace function charm_device_owner(h text) returns text
   language sql security definer set search_path = public, pg_temp
 as $$
@@ -47,8 +54,11 @@ as $$
   where code_hash = h and used_at is null and expires_at > now()
 $$;
 
-reset role;
+alter function charm_device_owner(text) owner to charm_auth;
+alter function charm_pairing_owner(text) owner to charm_auth;
 
+revoke all on function charm_device_owner(text) from public;
+revoke all on function charm_pairing_owner(text) from public;
 grant execute on function charm_device_owner(text) to charm;
 grant execute on function charm_pairing_owner(text) to charm;
 

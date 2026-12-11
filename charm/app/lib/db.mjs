@@ -309,9 +309,109 @@ async function startPostgres(url) {
   await pool.query(SCHEMA);
   await pool.query(TENANTS_SCHEMA);
   await applyMigrations((text) => pool.query(text));
-  for (const statement of rlsStatements()) {
-    await pool.query(statement);
+  // RLS **不在这里开**。
+  //
+  // 这个进程连库用的 `charm` 是这些表的所有者，而 RLS 一旦 force，连它自己建的
+  // `security definer` 函数都会被挡住。那意味着「策略开了、认证函数不存在」这个
+  // 半套状态——设备令牌全部判无效、配对码全部失效，而且不报错，只是一直 401。
+  //
+  // 实测踩到过：新建的租户库 16 张表都开了 RLS，但认证函数数 = 0，配对直接失败。
+  //
+  // 所以 RLS 只由 `deploy/rls.sql` 应用：它用超级用户建角色、授只读权限、建函数，
+  // 再逐表开策略。`tenant.mjs create` 会在建表后立刻调用它。
+  // 下面在建池时检查一遍：发现「半套状态」就拒绝继续，防止悄悄吐 401/500。
+  const status = await rlsStatus(pool);
+  const assessment = assessRlsStatus(status);
+  if (assessment.state === "broken") {
+    console.error(`[charm] ${assessment.reason}`);
+    await pool.end().catch(() => {});
+    throw new Error(assessment.reason);
   }
+  if (assessment.state === "unconfigured") {
+    console.warn(`[charm] ${assessment.reason}`);
+  }
+  return makeClient(pool);
+}
+
+/**
+ * 这个库的 RLS 是否已完整就位。
+ *
+ * 「完整」指三件事同时成立：所有用户表开了 FORCE RLS、两个认证函数存在且由带
+ * BYPASSRLS 的角色拥有、`charm_auth` 真的有两张认证表的 SELECT 权限。
+ */
+export async function rlsStatus(pool) {
+  const rows = await pool.query(
+    `select
+       (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relname = any($1::text[])
+          and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity) as forced,
+       (select count(*)::int from pg_proc p
+          join pg_namespace n on n.oid = p.pronamespace
+          join pg_roles r on r.oid = p.proowner
+        where n.nspname = 'public'
+          and p.proname in ('charm_device_owner', 'charm_pairing_owner')
+          and p.prosecdef and r.rolbypassrls) as fns,
+       case when exists(select 1 from pg_roles where rolname = 'charm_auth')
+         then has_table_privilege('charm_auth', 'public.charm_devices', 'SELECT')
+          and has_table_privilege('charm_auth', 'public.charm_pairing_codes', 'SELECT')
+         else false
+       end as auth_readable`,
+    [RLS_TABLES]
+  );
+  const { forced, fns, auth_readable } = rows.rows[0] || {
+    forced: 0,
+    fns: 0,
+    auth_readable: false,
+  };
+  const authReadable = Boolean(auth_readable);
+  return {
+    forcedTables: forced,
+    authFunctions: fns,
+    authReadable,
+    ready: forced >= RLS_TABLES.length && fns >= 2 && authReadable,
+  };
+}
+
+/**
+ * 判断 RLS 状态是否一致（纯函数，便于单测）。
+ *
+ * 允许两种干净状态：
+ *   - ready：全套 RLS 就位；
+ *   - unconfigured：新库或本地测试库，还没跑 rls.sql（策略与函数都为 0）。
+ *
+ * 介于两者之间的「半套状态」（开了策略却缺函数、或函数缺表权限、或漏了表）一律判
+ * broken——半套策略会让设备认证与配对静默失败或报 500，必须大声拦截。
+ */
+export function assessRlsStatus(
+  { forcedTables = 0, authFunctions = 0, authReadable = false },
+  expectedTables = RLS_TABLES.length
+) {
+  if (forcedTables === 0 && authFunctions === 0) {
+    return {
+      state: "unconfigured",
+      reason: "RLS 未启用（生产库请运行 sudo -u postgres psql -d <库名> -f deploy/rls.sql）",
+    };
+  }
+  if (forcedTables >= expectedTables && authFunctions >= 2 && authReadable) {
+    return { state: "ready", reason: "" };
+  }
+  const missing = [];
+  if (forcedTables < expectedTables) {
+    missing.push(`强制 RLS 表 ${forcedTables}/${expectedTables}`);
+  }
+  if (authFunctions < 2) {
+    missing.push(`BYPASSRLS 认证函数 ${authFunctions}/2`);
+  }
+  if (!authReadable) {
+    missing.push("charm_auth 缺少 charm_devices / charm_pairing_codes 的 SELECT 权限");
+  }
+  return {
+    state: "broken",
+    reason: `RLS 半套状态（${missing.join("，")}），请用超级用户执行 deploy/rls.sql 修复`,
+  };
+}
+
+function makeClient(pool) {
   return {
     /**
      * 每条查询都在「代表谁」的事务里跑。

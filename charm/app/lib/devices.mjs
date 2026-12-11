@@ -175,35 +175,34 @@ export async function claimPairingCode(rawCode, { name = "", ip = "", now = new 
  *   - 中途状态（策略开了但函数没建）会**大声失败**——每个配对码都被判成无效，
  *     立刻能看出来，而不是悄悄放行。
  *
- * 判断用一次缓存：这不是每条查询都要探测的东西。
+ * 这里**刻意不把「函数不存在」缓存进内存**：新建租户时服务先启动建表，随后
+ * `tenant.mjs` 才跑 `rls.sql` 建认证函数。如果一次 42883 就把「不存在」焊死在内存里，
+ * 随后 `rls.sql` 跑完后这个进程仍会走降级直查，在 RLS 下永远返回空——整台实例一直 401。
+ * 生产环境一旦跑过 `rls.sql`，每次直接走函数一次成功，没有额外开销。
  */
-let functionProbe = null;
-
-async function ownerVia(functionName, digest, fallbackSql, fallbackParams) {
-  if (functionProbe === "absent") {
-    const rows = await sql(fallbackSql, fallbackParams);
-    return rows[0]?.user_key || "";
-  }
+export async function ownerVia(
+  functionName,
+  digest,
+  fallbackSql,
+  fallbackParams,
+  { query = sql } = {}
+) {
   try {
-    const rows = await sql(`select ${functionName}($1) as user_key`, [digest]);
-    functionProbe = "present";
+    const rows = await query(`select ${functionName}($1) as user_key`, [digest]);
     return rows[0]?.user_key || "";
   } catch (e) {
     // 42883 = undefined_function。只有这个错误才降级；别的错误（权限、连接）
     // 必须抛出去，否则会把真实故障变成「配对码无效」。
-    if (e.code === "42883") {
-      functionProbe = "absent";
-      const rows = await sql(fallbackSql, fallbackParams);
+    if (e?.code === "42883") {
+      const rows = await query(fallbackSql, fallbackParams);
       return rows[0]?.user_key || "";
     }
     throw e;
   }
 }
 
-/** 测试用：清掉探测缓存。 */
-export function resetOwnerProbe() {
-  functionProbe = null;
-}
+/** 保留旧导出以免破坏调用方；不再缓存探测状态。 */
+export function resetOwnerProbe() {}
 
 /** The user key behind a device token, or null. Also refreshes `last_seen_at`. */
 export async function authenticateDevice(token) {

@@ -19,6 +19,7 @@ const {
   claimPairingCode,
   createPairingCode,
   listDevices,
+  ownerVia,
   revokeDevice,
 } = await import("../lib/devices.mjs");
 
@@ -150,4 +151,51 @@ test("an expired token stops resolving", async () => {
 test("a token that was never issued resolves to nothing", async () => {
   assert.equal(await authenticateDevice("not-a-real-token-but-long-enough"), null);
   assert.equal(await authenticateDevice(""), null);
+});
+
+test("ownerVia does not permanently cache 42883 after rls.sql is applied", async () => {
+  let rlsApplied = false;
+  let fallbackCalls = 0;
+  let fnCalls = 0;
+  const fakeQuery = async (text) => {
+    if (text.startsWith("select charm_device_owner")) {
+      fnCalls += 1;
+      if (!rlsApplied) {
+        const err = new Error("function charm_device_owner(text) does not exist");
+        err.code = "42883";
+        throw err;
+      }
+      return [{ user_key: "alice_from_fn" }];
+    }
+    fallbackCalls += 1;
+    return [{ user_key: "alice_from_fallback" }];
+  };
+
+  // Before rls.sql: falls back cleanly.
+  const before = await ownerVia("charm_device_owner", "abc", "select fallback", ["abc"], {
+    query: fakeQuery,
+  });
+  assert.equal(before, "alice_from_fallback");
+  assert.equal(fallbackCalls, 1);
+
+  // After rls.sql: next call must immediately use the BYPASSRLS function without restart.
+  rlsApplied = true;
+  const after = await ownerVia("charm_device_owner", "abc", "select fallback", ["abc"], {
+    query: fakeQuery,
+  });
+  assert.equal(after, "alice_from_fn");
+  assert.equal(fnCalls, 2);
+  assert.equal(fallbackCalls, 1);
+});
+
+test("ownerVia rethrows non-42883 errors instead of silently degrading", async () => {
+  const denied = async () => {
+    const err = new Error("permission denied for table charm_devices");
+    err.code = "42501";
+    throw err;
+  };
+  await assert.rejects(
+    () => ownerVia("charm_device_owner", "abc", "select fallback", ["abc"], { query: denied }),
+    /permission denied/
+  );
 });
