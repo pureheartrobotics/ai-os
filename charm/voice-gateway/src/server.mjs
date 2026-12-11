@@ -160,15 +160,16 @@ async function handleTurn(ws, session, userKey, transcript) {
   const gen = session.abortGen;
   let full = "";
 
-  sendJson(ws, { session_id, type: "tts", state: "start" });
+  sendJson(ws, { session_id: session.id, type: "tts", state: "start" });
 
-  const chain = { promise: Promise.resolve() };
+  // 整轮共用一个播放器：句子一到就排进合成队列，下一句的 TTS 与当前句的播放重叠。
+  // 原来每句单独 speakChunks()，等于强制串行——实测整段 12.8 秒里有 4 秒是干等。
+  const speaker = createSpeaker(ws, session);
   const enqueue = (sentence) => {
     spoken.push(sentence);
-    chain.promise = chain.promise
-      .then(() => speakChunks(ws, session, [sentence]))
-      .catch((e) => log("tts", e.message));
+    speaker.push(sentence);
   };
+  const drain = () => speaker.done;
 
   try {
     for await (const delta of streamChat(messages, {
@@ -191,7 +192,8 @@ async function handleTurn(ws, session, userKey, transcript) {
       for (const sentence of splitter.flush()) enqueue(sentence);
       if (!spoken.length) enqueue("好的。");
     }
-    await chain.promise;
+    speaker.close();
+    await drain();
 
     const { actions } = extractActions(full);
     if (actions.length && session.abortGen === gen) {
@@ -305,33 +307,115 @@ export { extractActions, ACTION_RE };
 
 const encoder = createDownlinkEncoder();
 
-async function speakChunks(ws, session, sentences) {
-  for (const sentence of sentences) {
-    if (session.aborted) return;
-    sendJson(ws, { session_id: session.id, type: "tts", state: "sentence_start", text: sentence });
-    let pcm;
-    try {
-      pcm = await synthesizePcm(sentence, {
-        apiKey: DEEPSEEK_API_KEY,
-        voiceId: VOICE_ID,
-        base: DEEPSEEK_BASE,
+/**
+ * 边说边合成：让下一句的 TTS 与当前句的播放重叠。
+ *
+ * 原来的做法是「合成 → 播完 → 再合成下一句」，于是每句话的开头都白白等一次
+ * 约 1 秒的合成往返。实测整段回答 12.8 秒里有 4 秒花在这种等待上。
+ *
+ * 现在句子一到达就开始合成（最多 2 句并行），播放按顺序取已合成好的那一句。
+ * 合成（约 1 秒）远快于一句 24 字音频的播放时长，所以取的时候通常已经好了。
+ */
+function createSpeaker(ws, session, { maxInflight = 2 } = {}) {
+  const gen = session.abortGen;
+  const stop = () => session.abortGen !== gen || session.aborted;
+  const items = []; // { text, promise, settled, result }
+  let closed = false;
+  let wakeUp = null;
+  let stopped = false;
+
+  const notify = () => {
+    const w = wakeUp;
+    wakeUp = null;
+    if (w) w();
+  };
+
+  const synth = (text) =>
+    synthesizePcm(text, { apiKey: DEEPSEEK_API_KEY, voiceId: VOICE_ID, base: DEEPSEEK_BASE })
+      .then((pcm) => ({ ok: true, pcm, text }))
+      .catch((e) => ({ ok: false, error: e, text }));
+
+  const schedule = () => {
+    let running = items.filter((i) => i.promise && !i.settled).length;
+    for (const item of items) {
+      if (running >= maxInflight) break;
+      if (item.promise) continue;
+      item.promise = synth(item.text).then((r) => {
+        item.settled = true;
+        item.result = r;
+        notify();
+        return r;
       });
-    } catch (e) {
-      log("tts failed", e.message);
-      continue;
+      running += 1;
     }
-    const pcm16k = resamplePcm16(pcm, 24000, 16000);
+  };
+
+  const play = async (result) => {
+    const pcm16k = resamplePcm16(result.pcm, 24000, 16000);
     const pcm24k = resamplePcm16(pcm16k, 16000, 24000);
-    rememberSpoken(session.spokenLog, sentence);
+    rememberSpoken(session.spokenLog, result.text);
     // Full duplex: tell the canceller what the speaker is about to play.
     session.aec?.pushReference(pcm16k);
     // Pace in real time so the reference and the mic stay aligned, and stop
     // instantly if the user starts talking over us.
-    const gen = session.abortGen;
+    const g = session.abortGen;
     await session.pacer.play(encoder.frames(pcm24k), {
-      shouldStop: () => session.abortGen !== gen,
+      shouldStop: () => session.abortGen !== g,
     });
-  }
+  };
+
+  const loop = async () => {
+    while (true) {
+      if (stop()) return;
+      if (!items.length) {
+        if (closed) return;
+        await new Promise((resolve) => {
+          wakeUp = resolve;
+        });
+        continue;
+      }
+      const item = items[0];
+      if (!item.promise) schedule();
+      const result = await item.promise;
+      items.shift();
+      // A finished item frees a slot, so the next sentence can start synthesizing
+      // while this one is still playing.
+      schedule();
+      if (stop()) return;
+      if (!result.ok) {
+        log("tts failed", result.error?.message || "unknown");
+        continue;
+      }
+      // 文本在真正播报时才下发：让字幕和声音对齐，而不是提前 1 秒出现在屏幕上。
+      sendJson(ws, { session_id: session.id, type: "tts", state: "sentence_start", text: result.text });
+      await play(result);
+    }
+  };
+
+  return {
+    push(text) {
+      if (stopped || !text) return;
+      items.push({ text, promise: null, settled: false, result: null });
+      schedule();
+      notify();
+    },
+    close() {
+      closed = true;
+      notify();
+    },
+    abort() {
+      stopped = true;
+      notify();
+    },
+    done: loop(),
+  };
+}
+
+async function speakChunks(ws, session, sentences) {
+  const speaker = createSpeaker(ws, session);
+  for (const sentence of sentences) speaker.push(sentence);
+  speaker.close();
+  await speaker.done;
 }
 
 

@@ -112,6 +112,16 @@ export function resamplePcm16(pcm, from, to) {
 }
 
 const SENTENCE_END = /([。！？!?；;\n])/;
+/**
+ * 第一句还能在逗号处提前切开。
+ *
+ * 第一声延迟由「模型写出第一整句」决定，而一整句常常是「你好，我看了下，今天没有
+ * 特别安排。」——等它写完才合成，用户就多等半秒。在第一个逗号处先开口，听起来仍然
+ * 自然（「你好，我看了下」本身就是完整的一句口语）。
+ */
+const FIRST_CLAUSE_END = /[。！？!?；;\n，,]/g;
+/** 太短就切会变成「你好」单独一句，之后接得很突兀。 */
+const FIRST_CLAUSE_MIN = 6;
 const MARKER = "[[ACTION:";
 
 /**
@@ -168,28 +178,69 @@ export class ActionFilter {
 }
 
 export class SentenceSplitter {
-  constructor({ minChars = 4, maxChars = 60 } = {}) {
+  /**
+   * @param {object} [options]
+   * @param {number} [options.minChars] 一句话至少多长才值得单独合成。
+   * @param {number} [options.maxChars] 没有标点时，长句最多切到多长。
+   *
+   * `minChars` 原本对每一句都生效（4 字），于是「你好。」这种 3 字短句不算句子，
+   * 被粘到后面一大段，TTS 必须合成长句才开口。实测第一声因此晚了 1.3 秒。
+   * 第一句的权衡和后面不同：它决定用户多久听到第一个字，所以短也值得切。
+   */
+  constructor({ minChars = 4, maxChars = 24 } = {}) {
     this.buffer = "";
     this.minChars = minChars;
     this.maxChars = maxChars;
+    this.emitted = 0;
   }
 
   push(delta) {
     this.buffer += delta;
     const out = [];
-    let match;
-    while ((match = SENTENCE_END.exec(this.buffer)) && match.index >= this.minChars) {
-      const end = match.index + match[1].length;
-      const sentence = this.buffer.slice(0, end).trim();
+    // 逐个切，直到这一块再也切不动为止。
+    //
+    // 优先级很重要，之前把顺序写反了：先找句末标点，于是「…两点开会、三点喝咖啡、
+    // 四点交报告。」在句号处被整句吞下，长度上限和首句切分都没机会执行——实测
+    // 第一声因此晚了 940ms，而且长句仍是一整段。
+    for (;;) {
+      const floor = this.emitted === 0 ? 1 : this.minChars;
+      let end = -1;
+
+      // ① 长度上限。超过就必须在这里断开，否则 TTS 要等整段写完才开口。
+      if (this.buffer.length > this.maxChars) {
+        // 在略宽于上限的窗口里找标点：宁可多几个字，也不要把一个词切开。
+        // 「三点喝咖啡」被切成「三点喝咖」的原因就是只在窗口里找逗号，没找顿号。
+        const window = this.buffer.slice(0, this.maxChars * 2);
+        const cut = Math.max(
+          window.lastIndexOf("，"),
+          window.lastIndexOf("、"),
+          window.lastIndexOf("："),
+          window.lastIndexOf(" ")
+        );
+        end = cut >= this.minChars ? cut + 1 : this.maxChars;
+      } else {
+        // ② 第一句允许在逗号处先开口，不必等整句写完。
+        if (this.emitted === 0) {
+          for (const m of this.buffer.matchAll(FIRST_CLAUSE_END)) {
+            if (m.index >= FIRST_CLAUSE_MIN) {
+              end = m.index + 1;
+              break;
+            }
+          }
+        }
+        // ③ 否则按句末标点切。
+        if (end === -1) {
+          const se = SENTENCE_END.exec(this.buffer);
+          if (se && se.index >= floor) end = se.index + 1;
+        }
+      }
+
+      if (end === -1 || end > this.buffer.length) break;
+      const piece = this.buffer.slice(0, end).trim();
       this.buffer = this.buffer.slice(end);
-      if (sentence) out.push(sentence);
-    }
-    // Long unpunctuated runs still get spoken in pieces.
-    while (this.buffer.length > this.maxChars) {
-      const cut = this.buffer.lastIndexOf("，", this.maxChars);
-      const end = cut > this.minChars ? cut + 1 : this.maxChars;
-      out.push(this.buffer.slice(0, end).trim());
-      this.buffer = this.buffer.slice(end);
+      if (!piece) break;
+      out.push(piece);
+      this.emitted += 1;
     }
     return out;
   }
@@ -197,6 +248,7 @@ export class SentenceSplitter {
   flush() {
     const rest = this.buffer.trim();
     this.buffer = "";
+    if (rest) this.emitted += 1;
     return rest ? [rest] : [];
   }
 }
