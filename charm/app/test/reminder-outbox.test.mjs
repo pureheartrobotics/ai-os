@@ -16,7 +16,7 @@ import { after, test } from "node:test";
 const dir = await mkdtemp(path.join(tmpdir(), "charm-outbox-"));
 process.env.CHARM_PGLITE_DIR = dir;
 
-const { sql } = await import("../lib/db.mjs");
+const { sql, registerTenant, removeTenant } = await import("../lib/db.mjs");
 const {
   claimAnnouncementsForSpeech,
   listAnnouncements,
@@ -29,6 +29,8 @@ const KEY = "prod_outbox_a";
 const OTHER = "prod_outbox_b";
 
 after(async () => {
+  await removeTenant(KEY);
+  await removeTenant(OTHER);
   await sql("delete from charm_reminder_outbox where user_key in ($1, $2)", [KEY, OTHER]);
   await sql("delete from charm_reminders where user_key in ($1, $2)", [KEY, OTHER]);
   await rm(dir, { recursive: true, force: true });
@@ -37,9 +39,14 @@ after(async () => {
 async function clean() {
   await sql("delete from charm_reminder_outbox where user_key in ($1, $2)", [KEY, OTHER]);
   await sql("delete from charm_reminders where user_key in ($1, $2)", [KEY, OTHER]);
+  // 目录是「这台机器上有哪些使用者」的唯一来源：调度器从这里取名单，
+  // 所以测试也必须把人登记进去——这正是现在的真实契约。
+  await removeTenant(KEY);
+  await removeTenant(OTHER);
 }
 
 async function dueReminder(userKey, id, text, msAgo = 60_000) {
+  await registerTenant(userKey);
   const dueAt = new Date(Date.now() - msAgo).toISOString();
   await sql(
     `insert into charm_reminders (id, user_key, text, when_text, due_at)

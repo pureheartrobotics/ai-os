@@ -27,6 +27,7 @@ import { startMetricsLogging } from "./lib/metrics.mjs";
 import { recordSchedulerStart, recordTick } from "./lib/scheduler-health.mjs";
 import { checkSelfWatch } from "./lib/self-watch.mjs";
 import { validateConfig, configSummary } from "./lib/config.mjs";
+import { registerTenant } from "./lib/db.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -284,6 +285,24 @@ if (!configCheck.ok) {
 
 server.listen(PORT, HOST, () => {
   log(`listening on http://${HOST}:${PORT}`);
+  // 把本实例的所有者登记进目录。
+  //
+  // 调度器和播报都从这里取「有哪些使用者」（`select distinct user_key` 在 RLS 下
+  // 必然返回空）。不登记的话，服务起来了、网页能用，但**提醒和播报永远不触发**——
+  // 而且没有任何报错，只是安静地什么都不做。
+  //
+  // 每次启动都跑一次，幂等：这样目录丢了也能自愈，不需要单独的迁移步骤。
+  void (async () => {
+    try {
+      const { ownerTokenConfigured, ownerWorkspaceKey } = await import("./lib/owner.mjs");
+      if (!ownerTokenConfigured()) return;
+      const key = ownerWorkspaceKey();
+      await registerTenant(key);
+      log("tenant registered:", key.slice(0, 12));
+    } catch (e) {
+      log("tenant registration failed:", e.message);
+    }
+  })();
   startScheduler();
 });
 

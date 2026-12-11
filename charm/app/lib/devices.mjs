@@ -14,6 +14,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "./db.mjs";
+import { enterAs, runAs } from "./tenant-context.mjs";
 
 /** Unambiguous alphabet: no 0/O/1/I/L, so a code read off a screen is typo-free. */
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -98,6 +99,23 @@ export async function claimPairingCode(rawCode, { name = "", ip = "", now = new 
   }
 
   const codeHash = hash(code);
+  // RLS 打开后这里不能直接查表：此刻还没有身份，策略会过滤掉所有行，于是**每一个
+  // 配对码都会被判成无效**。用 `charm_pairing_owner` 这一个窄函数问「它属于谁」，
+  // 拿到归属后再进入那个人的上下文做后续操作。
+  const ownerKey = await ownerVia(
+    "charm_pairing_owner",
+    codeHash,
+    `select user_key from charm_pairing_codes where code_hash = $1`,
+    [codeHash]
+  );
+  if (!ownerKey) return { ok: false, reason: "invalid-code" };
+
+  // 进入这个人的上下文，后面每一步都受 RLS 约束。
+  //
+  // 用 enterWith 而不是嵌套回调：这个函数后续的所有 await 都在同一条异步链上，
+  // 接上去之后自然继承，不必把整段逻辑缩进一层——缩进那版我写错过一次。
+  enterAs(ownerKey);
+
   const rows = await sql(
     `select code_hash, user_key, expires_at, used_at
      from charm_pairing_codes where code_hash = $1`,
@@ -106,6 +124,7 @@ export async function claimPairingCode(rawCode, { name = "", ip = "", now = new 
   const row = rows[0];
   if (!row) return { ok: false, reason: "invalid-code" };
   if (row.used_at) return { ok: false, reason: "invalid-code" };
+  if (row.user_key !== ownerKey) return { ok: false, reason: "invalid-code" };
   if (Date.parse(row.expires_at) < now.getTime()) {
     await sql("delete from charm_pairing_codes where code_hash = $1", [codeHash]);
     return { ok: false, reason: "invalid-code" };
@@ -127,27 +146,89 @@ export async function claimPairingCode(rawCode, { name = "", ip = "", now = new 
   const token = randomBytes(32).toString("base64url");
   const id = `dev_${randomBytes(6).toString("hex")}`;
   const label = String(name || "口袋设备").slice(0, 40);
+  const tokenDigest = hash(token);
   await sql(
     `insert into charm_devices (id, user_key, name, token_hash, expires_at)
      values ($1, $2, $3, $4, now() + ($5 || ' days')::interval)`,
-    [id, row.user_key, label, hash(token), String(DEVICE_TOKEN_TTL_DAYS)]
+    [id, ownerKey, label, tokenDigest, String(DEVICE_TOKEN_TTL_DAYS)]
   );
   return {
     ok: true,
     device: { id, name: label },
     token,
-    user_key: row.user_key,
+    user_key: ownerKey,
     expires_in_days: DEVICE_TOKEN_TTL_DAYS,
   };
+}
+
+/**
+ * 问「这把钥匙属于谁」。
+ *
+ * 有 RLS 时走 `charm_*_owner` 函数（由带 BYPASSRLS 的角色拥有，见 deploy/rls.sql）；
+ * 没有 RLS 时（本地用 PGlite、测试、或还没跑 rls.sql 的机器）直接查表。
+ *
+ * 这个降级不是「偷偷绕过策略」：
+ *
+ *   - 函数不存在，说明这个库**根本没有启用那套策略**（它是 rls.sql 建的），
+ *     此时直接查表本来就是正确的做法；
+ *   - 一旦 rls.sql 跑过，函数一定存在，就走函数，直接查表那条路不会被走到；
+ *   - 中途状态（策略开了但函数没建）会**大声失败**——每个配对码都被判成无效，
+ *     立刻能看出来，而不是悄悄放行。
+ *
+ * 判断用一次缓存：这不是每条查询都要探测的东西。
+ */
+let functionProbe = null;
+
+async function ownerVia(functionName, digest, fallbackSql, fallbackParams) {
+  if (functionProbe === "absent") {
+    const rows = await sql(fallbackSql, fallbackParams);
+    return rows[0]?.user_key || "";
+  }
+  try {
+    const rows = await sql(`select ${functionName}($1) as user_key`, [digest]);
+    functionProbe = "present";
+    return rows[0]?.user_key || "";
+  } catch (e) {
+    // 42883 = undefined_function。只有这个错误才降级；别的错误（权限、连接）
+    // 必须抛出去，否则会把真实故障变成「配对码无效」。
+    if (e.code === "42883") {
+      functionProbe = "absent";
+      const rows = await sql(fallbackSql, fallbackParams);
+      return rows[0]?.user_key || "";
+    }
+    throw e;
+  }
+}
+
+/** 测试用：清掉探测缓存。 */
+export function resetOwnerProbe() {
+  functionProbe = null;
 }
 
 /** The user key behind a device token, or null. Also refreshes `last_seen_at`. */
 export async function authenticateDevice(token) {
   if (typeof token !== "string" || token.length < 20) return null;
+  const digest = hash(token);
+
+  // 先问「这把钥匙属于谁」，再进入那个人的上下文读细节。
+  //
+  // 直接查表在 RLS 下**永远返回空**（此刻还没有身份），于是每个设备令牌都被判无效、
+  // 全站认证失败。ownerVia 处理了两种世界：有策略时走窄函数，没有策略时直接查。
+  const ownerKey = await ownerVia(
+    "charm_device_owner",
+    digest,
+    `select user_key from charm_devices where token_hash = $1`,
+    [digest]
+  );
+  if (!ownerKey) return null;
+
+  // 从这里开始代表这个人，后续读写都受策略约束。
+  enterAs(ownerKey);
+
   const rows = await sql(
     `select id, user_key, name, expires_at, revoked_at
      from charm_devices where token_hash = $1`,
-    [hash(token)]
+    [digest]
   );
   const device = rows[0];
   if (!device) return null;
