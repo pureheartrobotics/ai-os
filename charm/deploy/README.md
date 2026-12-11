@@ -154,11 +154,20 @@ charm/deploy/test-backup.sh
 旧文件按天数清理。之后每月挑一份 dump 恢复到临时库再验一次真实链路：
 
 ```bash
-createdb charm_restore_check
-pg_restore -d charm_restore_check /var/backups/charm/charm-<日期>.dump
-psql -d charm_restore_check -c 'select count(*) from charm_profile'
-dropdb charm_restore_check
+# 注意：dump 是 600、属主 charm，postgres 用户读不到。直接 pg_restore 会报
+# "Permission denied"——那条错误看起来像备份坏了，实际只是权限。先复制一份可读的。
+LATEST=$(sudo ls -t /var/backups/charm/*.dump | head -1)
+sudo cp "$LATEST" /tmp/restore_probe.dump && sudo chmod 644 /tmp/restore_probe.dump
+
+sudo -u postgres createdb charm_restore_check
+sudo -u postgres pg_restore -d charm_restore_check /tmp/restore_probe.dump
+sudo -u postgres psql -d charm_restore_check -c 'select count(*) from charm_profile'
+sudo -u postgres dropdb charm_restore_check
+sudo rm -f /tmp/restore_probe.dump
 ```
+
+这条演练我实际跑过一次（2026-12-11）：恢复出 2 profiles / 12 messages / 3 reminders，
+与线上一致。**没有演练过的备份不算备份。**
 
 ## 6. 守护检查（watchdog）
 
