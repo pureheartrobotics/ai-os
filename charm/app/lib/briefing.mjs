@@ -52,6 +52,31 @@ export function weekendsFromEnv(env = process.env) {
   return String(env.CHARM_BRIEFING_WEEKENDS || "").trim() === "1";
 }
 
+/**
+ * 只在真有安排的日子播报。**默认开启。**
+ *
+ * 这条默认值和周末那条相反，因为它是被明确要求的行为：早上把人叫起来说「今天没有
+ * 日程安排」，是这条链路最没价值的一种输出。要恢复每天都播，设
+ * `CHARM_BRIEFING_ONLY_WITH_EVENTS=0`。
+ */
+export function onlyWithEventsFromEnv(env = process.env) {
+  return String(env.CHARM_BRIEFING_ONLY_WITH_EVENTS || "").trim() !== "0";
+}
+
+/**
+ * 今天有没有值得播报的内容。
+ *
+ * 判据是「日程或提醒」——两者都是具体的事。**未读邮件不算**：它没有时间点，
+ * 单独一封「你有 3 封未读」当早安的正文，正是这条开关要消掉的那种噪音。
+ *
+ * 抽成纯函数是为了能断言边界：只有未读邮件、只有明天的提醒、只有全天日程。
+ */
+export function hasSomethingToSay({ events = [], reminders = [] } = {}) {
+  if (Array.isArray(events) && events.length > 0) return true;
+  if (Array.isArray(reminders) && reminders.length > 0) return true;
+  return false;
+}
+
 /** 解析 "HH:MM"，非法值退回默认，而不是让整个功能消失。 */export function parseBriefingTime(raw, fallback = DEFAULT_BRIEFING_TIME) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(raw || "").trim());
   if (!m) {
@@ -278,6 +303,7 @@ export async function runBriefings({
   at = process.env.CHARM_BRIEFING_TIME || DEFAULT_BRIEFING_TIME,
   enabled = process.env.CHARM_BRIEFING !== "0",
   weekends = weekendsFromEnv(),
+  onlyWithEvents = onlyWithEventsFromEnv(),
   enqueue,
 } = {}) {
   if (!enabled) return { due: false, sent: [] };
@@ -295,6 +321,7 @@ export async function runBriefings({
       at,
       enabled,
       weekends,
+      onlyWithEvents,
       enqueue,
     }).catch((e) => ({ sent: false, reason: `error:${String(e.message || e).slice(0, 60)}` }));
     if (result.sent) sent.push({ userKey, text: result.text });
@@ -318,6 +345,7 @@ export async function maybeSendBriefing({
   at = process.env.CHARM_BRIEFING_TIME || DEFAULT_BRIEFING_TIME,
   enabled = process.env.CHARM_BRIEFING !== "0",
   weekends = weekendsFromEnv(),
+  onlyWithEvents = onlyWithEventsFromEnv(),
   email = process.env.CHARM_BRIEFING_EMAIL !== "0",
   enqueue,
   sendEmail = sendBriefingEmail,
@@ -334,9 +362,21 @@ export async function maybeSendBriefing({
   const claimed = await claimBriefing(userKey, due.day);
   if (!claimed) return { sent: false, reason: "already-sent" };
 
+  let data;
   let text;
   try {
-    const data = await gatherBriefing(userKey, { now });
+    data = await gatherBriefing(userKey, { now });
+
+    // 「只在有安排的日子播报」。判断放在拼正文之前，这样空日子的处理只有一处。
+    //
+    // 名额已经占掉了，这是刻意的，也是这条开关的代价：早上七点半确实没有安排，
+    // 就不该每 30 秒再查一遍直到补发窗口结束。代价是——如果日历订阅在九点才同步
+    // 出今天的会议，今天不会补播。这一点可以接受：那条会议自己的提醒仍会按时响，
+    // 而中午突然收到一封「早上好，今天三点有会」更奇怪。
+    if (onlyWithEvents && !hasSomethingToSay(data)) {
+      return { sent: false, reason: "nothing-today" };
+    }
+
     text = composeBriefing({
       ...data,
       offsetMinutes,

@@ -85,6 +85,9 @@ test("到点才发，而且排进发件箱的是 kind=briefing", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async (userKey, text) => {
       sent.push({ userKey, text });
@@ -112,6 +115,9 @@ test("同一轮里重复调用只发一次", async () => {
     count += 1;
   };
   const base = { userKey: KEY, now: AT_0730_CST, offsetMinutes: 480, at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true, enqueue };
   await maybeSendBriefing(base);
   const second = await maybeSendBriefing(base);
@@ -130,6 +136,9 @@ test("还没到点就不查素材也不排队", async () => {
     now: early,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async () => {
       called = true;
@@ -151,6 +160,9 @@ test("关掉播报时完全不动", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enabled: false,
     enqueue: async () => {
@@ -170,6 +182,9 @@ test("入队失败会退回名额，下一轮还能重试", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async () => {
       throw new Error("db down");
@@ -185,6 +200,9 @@ test("入队失败会退回名额，下一轮还能重试", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async () => {},
   });
@@ -202,6 +220,9 @@ test("播报同时寄邮件：只进发件箱的话，早上没人开网页就�
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async () => {},
     sendEmail: async (userKey, text) => {
@@ -225,6 +246,9 @@ test("邮件发不出去不算失败，也不撤销已经排好的播报", async
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async () => {},
     sendEmail: async () => {
@@ -247,6 +271,9 @@ test("可以单独关掉邮件，只留发件箱", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     email: false,
     enqueue: async () => {},
@@ -270,6 +297,9 @@ test("同一天第二次不会重复寄邮件", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async () => {},
     sendEmail: async () => {
@@ -386,6 +416,9 @@ test("只给写过东西的人播报，不给从没出现过的 workspace", asyn
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async () => {},
   });
@@ -409,6 +442,9 @@ test("真实日程会进入播报正文", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async (_k, text) => {
       sent.push(text);
@@ -434,6 +470,9 @@ test("今天的待办提醒会进入播报正文", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async (_k, text) => {
       sent.push(text);
@@ -459,11 +498,123 @@ test("明天的提醒不会被当成今天的待办", async () => {
     now: AT_0730_CST,
     offsetMinutes: 480,
     at: "07:30",
+      // 这些用例测的是发送机制（去重、邮件、退回名额），不是「今天有没有事」的开关。
+      // 显式关掉，让它们不依赖当天有没有日程。开关本身另有专门的用例。
+      onlyWithEvents: false,
       weekends: true,
     enqueue: async (_k, text) => {
       sent.push(text);
     },
   });
   assert.ok(!sent[0].includes("明天的事"), "明天的提醒不该出现在今天的播报里");
+  await clean();
+});
+
+test("只有未读邮件时不算有安排，不播报", async () => {
+  // 这条开关要消掉的就是这种输出：「早上好。今天没有日程安排。邮箱有3封未读。」
+  // 未读邮件没有时间点，不该单独撑起一条早安。
+  await clean();
+  const enqueue = async () => {
+    throw new Error("不该排进发件箱");
+  };
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    onlyWithEvents: true,
+    enqueue,
+    sendEmail: async () => {
+      throw new Error("不该寄邮件");
+    },
+  });
+  assert.equal(r.sent, false);
+  assert.equal(r.reason, "nothing-today");
+  await clean();
+});
+
+test("今天有日程就播报", async () => {
+  await clean();
+  await sql(
+    `insert into charm_calendar_events (id, user_key, summary, starts_at, all_day)
+     values ('evt_gate_1', $1, '产品评审', '2026-12-11T10:00:00+08:00', false)`,
+    [KEY]
+  );
+  const sent = [];
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    onlyWithEvents: true,
+    enqueue: async (_k, text) => sent.push(text),
+    sendEmail: async () => true,
+  });
+  assert.equal(r.sent, true);
+  assert.match(sent[0], /产品评审/);
+  await clean();
+});
+
+test("今天有提醒也播报", async () => {
+  // 提醒也是具体的事，不该因为「没有日程」就静默。
+  await clean();
+  await sql(
+    `insert into charm_reminders (id, user_key, text, when_text, due_at)
+     values ('rem_gate0001', $1, '交房租', '今天 20:00', '2026-12-11T20:00:00+08:00')`,
+    [KEY]
+  );
+  const sent = [];
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    onlyWithEvents: true,
+    enqueue: async (_k, text) => sent.push(text),
+    sendEmail: async () => true,
+  });
+  assert.equal(r.sent, true);
+  assert.match(sent[0], /交房租/);
+  await clean();
+});
+
+test("空日子不播报，但当天不再反复判断", async () => {
+  // 名额刻意留着：结论不会因为再问一次而改变，而每 30 秒查一遍用户表是白费。
+  await clean();
+  let checked = 0;
+  const opts = {
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    onlyWithEvents: true,
+    enqueue: async () => {
+      checked += 1;
+    },
+    sendEmail: async () => true,
+  };
+  const first = await maybeSendBriefing(opts);
+  const second = await maybeSendBriefing(opts);
+  assert.equal(first.reason, "nothing-today");
+  assert.equal(second.reason, "already-sent", "第二次应当直接撞上已占名额");
+  assert.equal(checked, 0, "两次都不该发任何东西");
+  await clean();
+});
+
+test("关掉这个开关时，空日子照常播报", async () => {
+  // 想恢复「每天都说话」的人设 CHARM_BRIEFING_ONLY_WITH_EVENTS=0。
+  await clean();
+  const sent = [];
+  const r = await maybeSendBriefing({
+    userKey: KEY,
+    now: AT_0730_CST,
+    offsetMinutes: 480,
+    at: "07:30",
+    onlyWithEvents: false,
+    enqueue: async (_k, text) => sent.push(text),
+    sendEmail: async () => true,
+  });
+  assert.equal(r.sent, true);
+  assert.match(sent[0], /今天没有日程安排/);
   await clean();
 });

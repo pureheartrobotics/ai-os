@@ -14,6 +14,8 @@ import {
   briefingDue,
   composeBriefing,
   greetingFor,
+  hasSomethingToSay,
+  onlyWithEventsFromEnv,
   parseBriefingTime,
   spokenTime,
   weekendsFromEnv,
@@ -229,4 +231,28 @@ test("标题为空时不念出一个空洞的条目", () => {
   });
   // 至少时间还在，读者知道那一刻有事，只是没有标题。
   assert.match(text, /10点/);
+});
+
+test("有没有值得播报的事：日程或提醒算，未读邮件不算", () => {
+  // 未读邮件没有时间点。单独一封「你有3封未读」当早安正文，正是这条开关要消掉的噪音。
+  assert.equal(hasSomethingToSay({ events: [], reminders: [] }), false);
+  assert.equal(hasSomethingToSay({ events: [], reminders: [], unread: 9 }), false, "未读邮件不算");
+  assert.equal(
+    hasSomethingToSay({ events: [{ summary: "评审", allDay: false }], reminders: [] }),
+    true
+  );
+  assert.equal(hasSomethingToSay({ events: [], reminders: [{ text: "交房租" }] }), true);
+  // 全天日程也算具体的一天安排。
+  assert.equal(
+    hasSomethingToSay({ events: [{ summary: "团建", allDay: true }], reminders: [] }),
+    true
+  );
+});
+
+test("只在有安排的日子播报，默认开", () => {
+  // 默认值和周末那条相反：周末默认安静，这条默认也安静——都是「别为了没有的事叫醒人」。
+  // 想恢复每天都说话，设 CHARM_BRIEFING_ONLY_WITH_EVENTS=0。
+  assert.equal(onlyWithEventsFromEnv({}), true);
+  assert.equal(onlyWithEventsFromEnv({ CHARM_BRIEFING_ONLY_WITH_EVENTS: "1" }), true);
+  assert.equal(onlyWithEventsFromEnv({ CHARM_BRIEFING_ONLY_WITH_EVENTS: "0" }), false);
 });
