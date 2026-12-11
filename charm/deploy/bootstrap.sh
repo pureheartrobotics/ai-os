@@ -10,6 +10,11 @@
 # DEEPSEEK_API_KEY 由人填进 /etc/charm/charm.env，脚本只在缺失时提示。
 set -euo pipefail
 
+# sudo's secure_path drops /usr/local/bin on this image, but that is exactly where
+# the Node tarball below installs. Without this, the very next `need_node` check
+# would conclude Node is missing and abort a machine where we just installed it.
+export PATH="/usr/local/bin:$PATH"
+
 SRC_TAR="${1:-}"
 DOMAIN="${DOMAIN:-}"
 # `set -u` is on, so every variable the rest of the script reads must be defined
@@ -125,6 +130,11 @@ if need_node; then
 	exit 1
 fi
 echo "node $(node -v)"
+
+# The absolute path cron will call. Cron does not read this script's PATH, and the
+# secure_path it does get lacks /usr/local/bin — so the interpreter has to be pinned
+# here, or the entry ends up with no working node at all.
+NODE_BIN="$(command -v node)"
 
 # ---------- PostgreSQL ----------
 say "PostgreSQL"
@@ -488,7 +498,7 @@ install -m 755 "$APP_DIR/charm/deploy/watchdog.mjs" /usr/local/bin/charm-watchdo
 if command -v crontab >/dev/null 2>&1; then
 	if ! crontab -u "$SERVICE_USER" -l 2>/dev/null | grep -q charm-watchdog; then
 		( crontab -u "$SERVICE_USER" -l 2>/dev/null; \
-		  echo "*/5 * * * * $(command -v node) /usr/local/bin/charm-watchdog.mjs >> /var/backups/charm/watchdog.log 2>&1" ) \
+		  echo "*/5 * * * * $NODE_BIN /usr/local/bin/charm-watchdog.mjs >> /var/backups/charm/watchdog.log 2>&1" ) \
 		  | crontab -u "$SERVICE_USER" -
 		if crontab -u "$SERVICE_USER" -l 2>/dev/null | grep -q charm-watchdog; then
 			echo "已加每 5 分钟守护检查"
@@ -500,7 +510,7 @@ if command -v crontab >/dev/null 2>&1; then
 	fi
 	# 真跑一次。写了 cron 行不等于它跑得起来：路径、Node 版本、扩展名任何一个
 	# 错了，条目都会静静躺着失败。这里当场执行，失败就说明清楚。
-	sudo -u "$SERVICE_USER" bash -c "$(command -v node) /usr/local/bin/charm-watchdog.mjs" >/dev/null 2>&1
+	sudo -u "$SERVICE_USER" bash -c "$NODE_BIN /usr/local/bin/charm-watchdog.mjs" >/dev/null 2>&1
 	rc=$?
 	if [[ "$rc" == "0" ]]; then
 		echo "守护检查已试跑通过，一切正常"

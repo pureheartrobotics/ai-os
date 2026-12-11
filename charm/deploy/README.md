@@ -131,11 +131,17 @@ sudo chmod +x /usr/local/bin/charm-backup
 sudo -u charm /usr/local/bin/charm-backup /var/backups/charm
 ```
 
-建议加进 crontab（每日 03:20，保留 14 天）：
+建议加进 `charm` 用户自己的 crontab（每日 03:20，保留 14 天）：
+
+```bash
+sudo crontab -u charm -e
+```
 
 ```cron
+# 五段式：这是用户 crontab，不能再写用户名。抄成六段（/etc/cron.d 格式）会让
+# cron 把 `charm` 当成命令去执行，任务静默失败。
 # 日志放在备份目录里：charm 用户不能写 /var/log，重定向失败会让整条 cron 静默不执行。
-20 3 * * * charm /usr/local/bin/charm-backup /var/backups/charm >> /var/backups/charm/backup.log 2>&1
+20 3 * * * /usr/local/bin/charm-backup /var/backups/charm >> /var/backups/charm/backup.log 2>&1
 ```
 
 **备份没验证过等于没有备份**。脚本本身有一组测试（用桩程序，不需要真 Postgres）：
@@ -174,19 +180,26 @@ sudo install -m 755 deploy/watchdog.mjs /usr/local/bin/charm-watchdog.mjs
 
 # 扩展名不能省：Node 靠 .mjs 才按 ES 模块解析，去掉就变 CommonJS 直接报错，
 # 而 cron 的输出只进日志，没人会看到。
+#
+# 解释器写绝对路径，不要用 `command -v node`：cron 不继承登录 shell 的 PATH，
+# 而官方 tar 包装在 /usr/local/bin（不在 sudo 的 secure_path 里）。取值取错，
+# 条目会变成没有解释器的空行——任务永远不跑，也永远不会有人知道。
+NODE_BIN="$(command -v node)"
 sudo crontab -u charm -l | grep -q charm-watchdog || \
   ( sudo crontab -u charm -l; \
-    echo '*/5 * * * * /usr/bin/node /usr/local/bin/charm-watchdog.mjs >> /var/backups/charm/watchdog.log 2>&1' \
+    echo "*/5 * * * * $NODE_BIN /usr/local/bin/charm-watchdog.mjs >> /var/backups/charm/watchdog.log 2>&1" \
   ) | sudo crontab -u charm -
 
 # 先试跑：0 = 一切正常，1 = 发现了故障并已告警（也是正常工作），2 = 脚本自身出错
-sudo -u charm /usr/bin/node /usr/local/bin/charm-watchdog.mjs; echo "退出码 $?"
+sudo -u charm "$NODE_BIN" /usr/local/bin/charm-watchdog.mjs; echo "退出码 $?"
 ```
+
+`bootstrap.sh` 会自动完成上面这些，并且当场试跑一次——写了 cron 行不等于它跑得起来。
 
 不真发信、只看会发什么内容：
 
 ```bash
-sudo -u charm CHARM_WATCHDOG_DRY_RUN=1 /usr/bin/node /usr/local/bin/charm-watchdog.mjs
+sudo -u charm CHARM_WATCHDOG_DRY_RUN=1 "$NODE_BIN" /usr/local/bin/charm-watchdog.mjs
 ```
 
 它自己读 `/etc/charm/charm.env`——cron 不继承登录 shell，拿不到 SMTP 凭据和所有者令牌时
