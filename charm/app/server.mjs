@@ -26,6 +26,9 @@ import { runBriefings } from "./lib/briefing.mjs";
 import { startMetricsLogging } from "./lib/metrics.mjs";
 import { recordSchedulerStart, recordTick } from "./lib/scheduler-health.mjs";
 import { checkSelfWatch } from "./lib/self-watch.mjs";
+import { validateConfig, configSummary } from "./lib/config.mjs";
+import { registerTenant } from "./lib/db.mjs";
+import { withRequestContext } from "./lib/tenant-context.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -145,7 +148,12 @@ const server = createServer(async (req, res) => {
     if (handler) {
       // Handlers parse req.url themselves, so keep the query string.
       req.url = url.pathname + url.search;
-      await handler(req, res);
+      // 每个请求一条独立的上下文。
+      //
+      // 必须包在这里而不是在 requireCaller 里：那个函数解析完身份就 return 了，
+      // 而身份要能被**它的调用方**以及更深的所有异步调用看到。`storage.run` 建的
+      // store 对象会被 enterAs 就地修改，所以一次赋值，整棵调用树都读得到。
+      await withRequestContext(() => handler(req, res));
     } else {
       await serveStatic(req, res, url.pathname);
     }
@@ -261,8 +269,46 @@ async function shutdown(signal) {
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
+/**
+ * 启动前校验配置。
+ *
+ * 为什么必须在这里拦：缺 DEEPSEEK_API_KEY 时整套代码不会报错，它会静默退到「样例
+ * 模式」——用户看到的是一段编出来的回答，而不是错误。真实踩到过：密钥填错了键名、
+ * 服务和网页都「正常」，只有回答是假的。
+ *
+ * 生产环境缺必填项直接退出；非生产只打警告，否则本地跑测试要真密钥。
+ */
+const configCheck = validateConfig();
+log("config:", configSummary());
+if (configCheck.warnings.length) {
+  for (const warning of configCheck.warnings) log("config warning:", warning);
+}
+if (!configCheck.ok) {
+  for (const problem of configCheck.problems) console.error("[charm] config problem:", problem);
+  console.error("[charm] 配置不完整，拒绝启动（缺项见上）。");
+  process.exit(1);
+}
+
 server.listen(PORT, HOST, () => {
   log(`listening on http://${HOST}:${PORT}`);
+  // 把本实例的所有者登记进目录。
+  //
+  // 调度器和播报都从这里取「有哪些使用者」（`select distinct user_key` 在 RLS 下
+  // 必然返回空）。不登记的话，服务起来了、网页能用，但**提醒和播报永远不触发**——
+  // 而且没有任何报错，只是安静地什么都不做。
+  //
+  // 每次启动都跑一次，幂等：这样目录丢了也能自愈，不需要单独的迁移步骤。
+  void (async () => {
+    try {
+      const { ownerTokenConfigured, ownerWorkspaceKey } = await import("./lib/owner.mjs");
+      if (!ownerTokenConfigured()) return;
+      const key = ownerWorkspaceKey();
+      await registerTenant(key);
+      log("tenant registered:", key.slice(0, 12));
+    } catch (e) {
+      log("tenant registration failed:", e.message);
+    }
+  })();
   startScheduler();
 });
 

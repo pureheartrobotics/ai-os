@@ -17,10 +17,11 @@
  * that claims and the process that reads can be different, and a restart must
  * not lose a reminder that was already taken off the "unnotified" list.
  */
-import { sql } from "./db.mjs";
+import { sql, listTenants } from "./db.mjs";
 import { claimDueReminders } from "./reminders.mjs";
 import { recordRemindersQueued } from "./metrics.mjs";
 import { attachBriefToAnnouncement, wantsBrief } from "./reminder-brief.mjs";
+import { runAs, currentSpeaker } from "./tenant-context.mjs";
 
 /** How long an announcement waits for a client before it is dropped as stale. */
 export const ANNOUNCEMENT_TTL_MS = 30 * 60 * 1000;
@@ -43,21 +44,39 @@ export const MAX_ANNOUNCEMENTS_PER_USER = 20;
  * then comes back empty.
  */
 export async function usersWithDueReminders({ now = new Date(), limit = 200 } = {}) {
+  // 名单来自目录表，不是 `select distinct user_key from charm_reminders`。
+  //
+  // RLS 打开后那条查询会返回**空**——它的上下文里没有身份，策略过滤掉所有行。
+  // 这不是缺陷：业务表本来就不该被用来回答「有哪些人」。名单是目录（`charm_tenants`），
+  // 内容在各自的表里，两者分开。
+  const tenants = await listTenants();
+  if (!tenants.length) return [];
+
   const nowMs = now.getTime();
   const from = new Date(nowMs - 6 * 60 * 60 * 1000).toISOString();
   const to = new Date(nowMs + 10 * 60 * 1000).toISOString();
-  const rows = await sql(
-    `select distinct user_key
-     from charm_reminders
-     where due_at is not null
-       and notified_at is null
-       and done = false
-       and due_at <= $1
-       and due_at >= $2
-     limit $3`,
-    [to, from, limit]
-  );
-  return rows.map((row) => row.user_key);
+
+  // 逐个人进入他的上下文再问「有没有到期的」，这样每次查询都受策略约束。
+  // 代价是 N 次查询而不是 1 次；换成一次跨用户查询就得给策略开口子，
+  // 那等于把要防的东西自己拆掉。
+  const due = [];
+  for (const userKey of tenants.slice(0, limit)) {
+    const rows = await runAs(userKey, () =>
+      sql(
+        `select 1 as hit from charm_reminders
+         where user_key = $1
+           and due_at is not null
+           and notified_at is null
+           and done = false
+           and due_at <= $2
+           and due_at >= $3
+         limit 1`,
+        [userKey, to, from]
+      )
+    );
+    if (rows.length) due.push(userKey);
+  }
+  return due;
 }
 
 function announcementId() {
@@ -110,11 +129,19 @@ export async function enqueueBriefing(userKey, text) {
 export async function pruneOutbox({ now = new Date() } = {}) {
   const reminderCutoff = new Date(now.getTime() - ANNOUNCEMENT_TTL_MS).toISOString();
   const briefingCutoff = new Date(now.getTime() - BRIEFING_TTL_MS).toISOString();
+  // 清理只删**当前上下文那个人**的过期行。
+  //
+  // 原来是一条不带身份的全局 delete。RLS 打开后它删不到任何行——发件箱会一直涨，
+  // 而且不报错。「清理悄悄不生效」比报错更难发现，所以这里顺着策略走，由调用方
+  // 逐个用户进入上下文再清理（见 scanAndEnqueue）。
+  const userKey = currentSpeaker();
+  if (!userKey) return;
   await sql(
     `delete from charm_reminder_outbox
-     where (kind = 'briefing' and created_at < $1)
-        or (kind <> 'briefing' and created_at < $2)`,
-    [briefingCutoff, reminderCutoff]
+     where user_key = $3
+       and ((kind = 'briefing' and created_at < $1)
+        or (kind <> 'briefing' and created_at < $2))`,
+    [briefingCutoff, reminderCutoff, userKey]
   ).catch(() => {});
 }
 
@@ -129,27 +156,37 @@ export async function scanAndEnqueue({ now = new Date(), offsetMinutes = 480, li
   const queued = [];
 
   for (const userKey of users) {
-    // Same claim path the gateway uses, so there is one implementation of "who
-    // gets this reminder" rather than two that can disagree.
-    const claimed = await claimDueReminders(userKey, { now, offsetMinutes });
-    for (const reminder of claimed) {
-      const announcementId = await enqueueAnnouncement(userKey, reminder);
-      queued.push({ userKey, id: reminder.id, text: reminder.text });
+    // 每个人在自己上下文里处理。
+    //
+    // 必须逐个进入而不是一次处理所有人：RLS 策略按 `current_setting('charm.speaker')`
+    // 过滤，没有上下文时任何读写都是 0 行。这里套一层之后，循环体里每一个 SQL
+    // ——领取、入队、附带候选——都自动受同一个人的边界约束，不必再逐条写 user_key。
+    await runAs(userKey, async () => {
+      // Same claim path the gateway uses, so there is one implementation of "who
+      // gets this reminder" rather than two that can disagree.
+      const claimed = await claimDueReminders(userKey, { now, offsetMinutes });
+      for (const reminder of claimed) {
+        const announcementId = await enqueueAnnouncement(userKey, reminder);
+        queued.push({ userKey, id: reminder.id, text: reminder.text });
 
-      // The alert is already queued, so the user hears it on time. The brief is
-      // filled in behind the scenes: it involves a web search, and making the
-      // reminder wait for that would mean it fires late — the one thing a
-      // reminder must not do. Failures leave brief_status alone and are invisible.
-      if (wantsBrief(reminder.text)) {
-        void attachBriefToAnnouncement(announcementId, reminder.text).catch(() => {});
+        // The alert is already queued, so the user hears it on time. The brief is
+        // filled in behind the scenes: it involves a web search, and making the
+        // reminder wait for that would mean it fires late — the one thing a
+        // reminder must not do. Failures leave brief_status alone and are invisible.
+        if (wantsBrief(reminder.text)) {
+          // 候选清单是后台异步生成、写回同一个人的发件箱，所以它必须留在**这个人的
+          // 上下文**里跑，而不是 fire-and-forget 到外层——外层没有身份，写回会被
+          // 策略拒绝（表现为候选永远不出现，而且不报错）。
+          void attachBriefToAnnouncement(announcementId, reminder.text).catch(() => {});
+        }
       }
-    }
+      // 清理也按人做：`delete ... where created_at < ...` 不带身份时删不到任何行，
+      // 发件箱会一直涨。这种「清理悄悄不生效」比报错更难发现。
+      await pruneOutbox({ now });
+    });
   }
 
   recordRemindersQueued(queued.length);
-  if (queued.length > 0) {
-    await pruneOutbox({ now });
-  }
   return { users: users.length, queued };
 }
 

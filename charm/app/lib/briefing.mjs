@@ -14,7 +14,7 @@
  *   3. **迟到自己会补。** 服务器 07:30 可能正关机或重启，所以在配置时间之后的一段时间
  *      内仍会补发；超过就不发——中午十二点说「早上好，今天有两件事」很奇怪。
  */
-import { sql } from "./db.mjs";
+import { sql, listTenants } from "./db.mjs";
 import { localDateString, localTimeString } from "./calendar.mjs";
 import { eventsForDay } from "./calendar-store.mjs";
 import { listUpcomingReminders } from "./reminders.mjs";
@@ -353,20 +353,13 @@ export async function gatherBriefing(userKey, { now = new Date() } = {}) {
  * 从没说过话的 workspace 收到播报。
  */
 export async function briefingUsers({ limit = 200 } = {}) {
-  const keys = new Set();
-  try {
-    const { ownerTokenConfigured, ownerWorkspaceKey } = await import("./owner.mjs");
-    if (ownerTokenConfigured()) keys.add(ownerWorkspaceKey());
-  } catch {
-    /* 托管形态没有 owner 模块，忽略 */
-  }
-  try {
-    const rows = await sql(`select distinct user_key from charm_profile limit $1`, [limit]);
-    for (const row of rows) if (row.user_key) keys.add(row.user_key);
-  } catch {
-    /* 表还没建好时按空处理，下一轮再来 */
-  }
-  return [...keys].slice(0, limit);
+  // 名单来自目录表，理由同 `usersWithDueReminders`：RLS 一旦打开，从业务表里
+  // `select distinct user_key` 会返回空（它的上下文里没有身份）。
+  //
+  // 目录表里没有内容的只有 id，所以它不需要策略。谁是使用者，和某个人写了什么，
+  // 是两件事。
+  const keys = await listTenants();
+  return keys.slice(0, limit);
 }
 
 /**

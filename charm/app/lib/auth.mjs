@@ -3,6 +3,7 @@ import { authenticateDevice, bearerToken } from "./devices.mjs";
 import { recordDeviceAuth } from "./metrics.mjs";
 import { isOwnerToken, ownerIdentity, ownerWorkspaceKey } from "./owner.mjs";
 import { workspaceKey } from "./workspace.mjs";
+import { enterAs } from "./tenant-context.mjs";
 
 /**
  * Whether the invented local viewer may stand in for a real person.
@@ -78,6 +79,19 @@ export async function requirePerson(requestOrReq) {
  * know which kind of caller they got — only that it maps to one workspace.
  */
 export async function requireCaller(requestOrReq) {
+  const resolved = await resolveCaller(requestOrReq);
+  // 解析出身份后，把上下文接到**当前这条异步链**上。
+  //
+  // 这是 RLS 真正生效的地方：之后所有 SQL 都自动带上这个 user_key，
+  // 54 处手写的 `where user_key = ...` 从「唯一防线」变成「第二道」。
+  //
+  // 放在这里而不是每个路由里：路由有几十个，漏一个就没有上下文，那条链上的查询
+  // 会看到 0 行——功能坏了但不报错。集中一处才不会漏。
+  if (resolved.ok && resolved.userKey) enterAs(resolved.userKey);
+  return resolved;
+}
+
+async function resolveCaller(requestOrReq) {
   const headers = requestOrReq?.headers || {};
   const presented = bearerToken(headers);
 

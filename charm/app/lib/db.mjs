@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { currentSpeaker } from "./tenant-context.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DATABASE_URL = (process.env.DATABASE_URL || "").trim();
@@ -216,6 +217,82 @@ const MIGRATIONS = [
   `,
 ];
 
+/**
+ * 行级安全的表清单：所有「属于某个人」的表。
+ *
+ * 两张全局表**刻意不在此列**：
+ *   - `charm_pairing_attempts`：按 IP 限流，不属于任何用户；
+ *   - `charm_briefing_emails`：按收件地址去重，同一个人可能有多个 workspace。
+ * 给它们加按 user_key 的策略会让功能直接失效（策略过滤掉所有行）。
+ */
+export const RLS_TABLES = [
+  "charm_profile",
+  "charm_messages",
+  "charm_notes",
+  "charm_reminders",
+  "charm_approvals",
+  "charm_approval_grants",
+  "charm_audit_log",
+  "charm_usage",
+  "charm_calendar_feed",
+  "charm_calendar_events",
+  "charm_mail_owner",
+  "charm_devices",
+  "charm_pairing_codes",
+  "charm_reminder_outbox",
+  "charm_briefings",
+  "charm_mail_sent",
+];
+
+/**
+ * 生成建策略的语句。
+ *
+ * 三个要点，缺一个这个机制就是摆设：
+ *
+ *   1. **`force row level security`。** 只写 `enable` 时，**表所有者绕过策略**——
+ *      而应用连库用的 `charm` 角色正是这些表的所有者。漏了 force，开关打开、策略建好、
+ *      然后一切照旧，比没有更危险，因为它看起来是安全的。
+ *   2. **`using` 和 `with check` 都要。** 只有 `using` 时能挡住读，但可以插入一行
+ *      属于别人的数据；`with check` 才管住写的方向。
+ *   3. **`current_setting(..., true)` 的第二个参数。** 没有它，上下文未设置时会抛错；
+ *      有了它返回 NULL，比较结果为 NULL，于是**看不到任何行**——失败方向是「什么都
+ *      看不到」，会被测试立刻发现，而不是「什么都看得到」被安静地卖出去。
+ */
+export function rlsStatements(tables = RLS_TABLES) {
+  const out = [];
+  for (const table of tables) {
+    out.push(`alter table ${table} enable row level security`);
+    // 表所有者默认绕过策略，必须显式 force。
+    out.push(`alter table ${table} force row level security`);
+    out.push(`drop policy if exists tenant_isolation on ${table}`);
+    out.push(
+      `create policy tenant_isolation on ${table}
+         using (user_key = current_setting('charm.speaker', true))
+         with check (user_key = current_setting('charm.speaker', true))`
+    );
+  }
+  return out;
+}
+
+/**
+ * 用户目录：谁是这台机器上的使用者。
+ *
+ * 为什么单独一张表，而不是 `select distinct user_key from charm_profile`：
+ * RLS 一旦打开，那条查询什么都查不到（它的上下文里没有身份）——这恰恰是对的，因为
+ * 业务表不该被用来回答「有哪些人」。
+ *
+ * 名单是目录，不是业务数据：它不含任何人的内容，所以不需要 RLS，也不该从任何人的
+ * 记录里推导。调度器读这份名单，然后**逐个用户**进入他的上下文处理——这样每次读写
+ * 都受 RLS 约束，而名单本身只是一串 id。
+ */
+const TENANTS_SCHEMA = `
+create table if not exists charm_tenants (
+  user_key text primary key,
+  created_at timestamptz not null default now()
+);
+`;
+
+
 async function applyMigrations(run) {
   for (const statement of MIGRATIONS) {
     await run(statement);
@@ -230,11 +307,38 @@ async function startPostgres(url) {
     idleTimeoutMillis: 10_000,
   });
   await pool.query(SCHEMA);
+  await pool.query(TENANTS_SCHEMA);
   await applyMigrations((text) => pool.query(text));
+  for (const statement of rlsStatements()) {
+    await pool.query(statement);
+  }
   return {
+    /**
+     * 每条查询都在「代表谁」的事务里跑。
+     *
+     * 为什么必须包事务：`set_config(..., true)` 的作用域是**当前事务**。连接池里
+     * 一个连接会被不同请求复用，如果用会话级设置，上一个人的身份会留给下一个人——
+     * 那是最坏的越权方式，因为它是间歇性的、看不出规律的。
+     *
+     * 代价是每条查询多两个往返（begin / commit）。对一个人的助理这是可接受的；
+     * 真要优化，就得让整个请求共用一个连接，那是更大的改动，等有性能数据再说。
+     */
     async query(text, params = []) {
-      const res = await pool.query(text, params);
-      return res.rows;
+      const speaker = currentSpeaker();
+      const client = await pool.connect();
+      try {
+        await client.query("begin");
+        // 空串表示没有身份。RLS 策略此时匹配不到任何行——这是刻意的失败方向。
+        await client.query("select set_config('charm.speaker', $1, true)", [speaker]);
+        const res = await client.query(text, params);
+        await client.query("commit");
+        return res.rows;
+      } catch (e) {
+        await client.query("rollback").catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
     },
   };
 }
@@ -249,6 +353,7 @@ async function startLocal() {
     ? new PGlite(dir)
     : new PGlite();
   await db.exec(SCHEMA);
+  await db.exec(TENANTS_SCHEMA);
   await applyMigrations((text) => db.exec(text));
   return {
     async query(text, params = []) {
@@ -272,3 +377,28 @@ export async function sql(text, params = []) {
   const db = await getDb();
   return db.query(text, params);
 }
+
+/**
+ * 登记一个使用者。
+ *
+ * 幂等：重复调用不会报错，所以「每次登录都登记一次」是安全的做法——这样即使目录
+ * 丢了也能自愈，而不需要单独的迁移脚本。
+ */
+export async function registerTenant(userKey) {
+  const key = String(userKey || "").trim();
+  if (!key) return false;
+  await sql(`insert into charm_tenants (user_key) values ($1) on conflict do nothing`, [key]);
+  return true;
+}
+
+/** 这台机器上的全部使用者。只返回 id，不含任何内容。 */
+export async function listTenants() {
+  const rows = await sql(`select user_key from charm_tenants order by created_at`);
+  return rows.map((r) => r.user_key);
+}
+
+/** 移出一个使用者。只删目录条目，数据留在各自的表里（要不要删是另一件事）。 */
+export async function removeTenant(userKey) {
+  await sql(`delete from charm_tenants where user_key = $1`, [String(userKey || "")]);
+}
+

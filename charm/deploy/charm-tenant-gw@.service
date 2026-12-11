@@ -1,0 +1,52 @@
+[Unit]
+# 语音网关模板单元：charm-tenant-gw@<租户id>.service
+#
+# 网关必须每用户一个，理由比其他组件更强：它持有活会话、音频缓冲和回声消除状态，
+# 是整套里最「有状态」的部分。让它共享，就等于把隔离里最难的一环留在共享进程里。
+#
+# 空闲时可以直接 stop 掉：设备下次连上之前不需要它在跑，而数据都在自己的库里。
+Description=Charm voice gateway for tenant %i
+After=network-online.target charm-tenant@%i.service
+Wants=network-online.target charm-tenant@%i.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=charm
+Group=charm
+WorkingDirectory=/opt/charm/charm/voice-gateway
+
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+# 同 app 实例：只有这个人自己的配置。共享层不存在，理由见 charm-tenant@.service。
+EnvironmentFile=/etc/charm/tenants/%i.env
+
+ExecStart=/usr/bin/env node src/server.mjs
+
+Restart=always
+RestartSec=3
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+# 网关比 app 重（音频编解码 + AEC），但同样要设上限：一个人的设备出问题不该拖垮别人。
+MemoryMax=600M
+
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=charm-tenant-gw-%i
+
+[Install]
+WantedBy=multi-user.target

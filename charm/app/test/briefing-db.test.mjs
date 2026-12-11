@@ -16,7 +16,7 @@ import { after, test } from "node:test";
 const dir = await mkdtemp(path.join(tmpdir(), "charm-briefing-db-"));
 process.env.CHARM_PGLITE_DIR = dir;
 
-const { sql } = await import("../lib/db.mjs");
+const { sql, registerTenant } = await import("../lib/db.mjs");
 const { claimBriefing, releaseBriefing, maybeSendBriefing, runBriefings } = await import(
   "../lib/briefing.mjs"
 );
@@ -407,11 +407,14 @@ test("sendBriefingEmail 自己就去重，不靠调用方记得", async () => {
   }
 });
 
-test("只给写过东西的人播报，不给从没出现过的 workspace", async () => {
-  // 设备、审批、审计里都有 user_key；把那些也算进来，会让从没说过话的 workspace
-  // 收到「早上好」。
+test("只给登记过的人播报", async () => {
+  // 名单来自目录表（charm_tenants），不是从 charm_profile 里推导。
+  //
+  // 这条契约变了，而且变得更准确：原来「写过东西」才播报，但一个刚登录、还没写任何
+  // 内容的人也应该收到明天的安排。真正该排除的是「从没登记过的人」——设备、审批、
+  // 审计里都会留下 user_key，把那些算进来会让陌生 workspace 收到「早上好」。
   await clean();
-  await sql(`insert into charm_profile (user_key, profile, memory) values ($1, '', '')`, [KEY]);
+  await registerTenant(KEY);
   const result = await runBriefings({
     now: AT_0730_CST,
     offsetMinutes: 480,

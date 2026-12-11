@@ -87,6 +87,17 @@ const ENV_LOADED = loadEnvFile(process.env.CHARM_ENV_FILE || "/etc/charm/charm.e
 const STATE_FILE = process.env.CHARM_WATCHDOG_STATE || "/var/backups/charm/watchdog.json";
 const BACKUP_DIR = process.env.CHARM_BACKUP_DIR || "/var/backups/charm";
 const SERVER_HEALTH = process.env.CHARM_SERVER_HEALTH || "http://127.0.0.1:8787/health";
+/**
+ * 告警里要让收信人去查的单元名。
+ *
+ * 单人部署已经改成租户实例（`charm-tenant@<id>`），旧的 `charm-server` /
+ * `charm-gateway` 已移除。写死旧名字会让收到信的人去 status 一个不存在的单元，
+ * 然后以为问题更严重——排查提示本身成了误导。
+ *
+ * 默认值对应现在的部署；换租户 id 时用环境变量覆盖。
+ */
+const UNIT_APP = process.env.CHARM_WATCHDOG_APP_UNIT || "charm-tenant@default";
+const UNIT_GW = process.env.CHARM_WATCHDOG_GW_UNIT || "charm-tenant-gw@default";
 const GATEWAY_HEALTH = process.env.CHARM_GATEWAY_HEALTH || "http://127.0.0.1:8790/health";
 /** 根分区剩余低于这个百分比就告警。20% 是给 pg_dump 和日志留的余量。 */
 const MIN_FREE_DISK_PCT = Number(process.env.CHARM_MIN_FREE_DISK_PCT || 20);
@@ -285,8 +296,13 @@ async function main() {
       ...checks.filter((c) => c.ok).map((c) => `- ${c.name}: 正常`),
       "",
       "排查：",
-      "- 服务状态：systemctl status charm-server charm-gateway",
-      "- 最近日志：journalctl -u charm-server -n 50",
+      // 用实际的单元名，而不是写死的旧名字。
+      //
+      // 单人部署已经改成租户实例（charm-tenant@<id>），旧单元 charm-server /
+      // charm-gateway 已移除。告警里还写着旧名字，收到信的人会去 status 一个不存在的
+      // 单元，然后以为问题更严重了——排查提示本身成了误导。
+      `- 服务状态：systemctl status ${UNIT_APP} ${UNIT_GW}`,
+      `- 最近日志：journalctl -u ${UNIT_APP} -n 50`,
       "- 磁盘：df -h /",
       "- 备份：ls -lh " + BACKUP_DIR,
     ].join("\n");
