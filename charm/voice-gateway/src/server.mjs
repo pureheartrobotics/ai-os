@@ -232,6 +232,12 @@ async function handleTurn(ws, session, userKey, transcript) {
 
   if (session.abortGen === gen) {
     sendJson(ws, { session_id, type: "tts", state: "stop" });
+    // 这一轮播完了，把没用掉的回声参考丢掉。
+    //
+    // 参考队列靠「每来一帧麦克风数据就消一帧」推进；按键说话时设备在上行结束就
+    // 停了，队列里会一直压着剩下的旧音频。下一轮用户开口，AEC 拿上一轮的声音当
+    // 参考，把用户的话削成碎片。实测「确认」→「去。」、一整句→「这个。」。
+    session.aec?.flushReference?.();
   }
 }
 
@@ -355,13 +361,24 @@ function createSpeaker(ws, session, { maxInflight = 2 } = {}) {
     const pcm16k = resamplePcm16(result.pcm, 24000, 16000);
     const pcm24k = resamplePcm16(pcm16k, 16000, 24000);
     rememberSpoken(session.spokenLog, result.text);
-    // Full duplex: tell the canceller what the speaker is about to play.
-    session.aec?.pushReference(pcm16k);
-    // Pace in real time so the reference and the mic stay aligned, and stop
-    // instantly if the user starts talking over us.
+
+    // 回声参考必须**逐帧**喂，和实际播放同节奏。
+    //
+    // 原来是一次性把整句 pushReference 进去，而 pacer 是每 60ms 播一帧。于是参考
+    // 队列里始终压着「还没播到的未来音频」：设备没有持续上行时它一直不清，下一轮
+    // 用户说话，AEC 拿上一轮的旧音频去对消，把用户的话削成碎片——实测「确认」变成
+    // 「去。」，一长句变成「这个。」。改成一帧一帧喂，参考和播放就对齐了。
+    const frameList = Array.from(encoder.frames(pcm24k));
+    const frameSamples16k = Math.round((pcm16k.length / frameList.length) || 0);
     const g = session.abortGen;
-    await session.pacer.play(encoder.frames(pcm24k), {
+    await session.pacer.play(frameList, {
       shouldStop: () => session.abortGen !== g,
+      onFrame: (i) => {
+        if (!session.aec) return;
+        const from = i * frameSamples16k;
+        const to = Math.min(from + frameSamples16k, pcm16k.length);
+        if (to > from) session.aec.pushReference(pcm16k.subarray(from, to));
+      },
     });
   };
 

@@ -101,6 +101,19 @@ export function createEchoCanceller({ sampleRate = 16000, noiseSuppression = tru
       referenceSamples = 0;
     },
 
+    /**
+     * 丢掉还没被用掉的参考音频。
+     *
+     * 参考队列是按「每来一帧麦克风数据就消一帧」推进的。播报期间如果设备没有
+     * 持续上行（按键说话就是如此），队列会一直满着；等下一轮用户开口，AEC 会拿
+     * 上一轮的旧音频当参考，把用户的话当成回声消掉——实测「确认」被削成「去。」，
+     * 一整句被削成「这个。」。所以一轮播报结束时必须清空。
+     */
+    flushReference() {
+      reference.length = 0;
+      referenceSamples = 0;
+    },
+
     destroy() {
       try {
         aec.destroy();

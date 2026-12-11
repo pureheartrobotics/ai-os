@@ -41,6 +41,25 @@ test("pacer holds the speaking window for the audio length plus tail", async () 
   assert.equal(pacer.isSpeaking(now), false);
 });
 
+test("onFrame 在每帧真正发出时回调，顺序与帧一致", () => {
+  // 回声参考必须按播放节奏逐帧喂。这个回调是那个修复的基础：
+  // 一次性把整句塞进去，AEC 会拿「还没播到的未来音频」当参考，
+  // 把用户真实说的话当成回声消掉（真机实测「确认」被削成「去。」）。
+  const sent = [];
+  const framed = [];
+  const pacer = new AudioPacer({
+    frameMs: 60,
+    send: (f) => sent.push(f),
+    sleep: async () => {},
+  });
+  return pacer
+    .play(["a", "b", "c", "d"], { onFrame: (i) => framed.push(i) })
+    .then(() => {
+      assert.deepEqual(framed, [0, 1, 2, 3], "每一帧都要回调，且按顺序");
+      assert.equal(framed.length, sent.length, "回调次数必须等于实际发出的帧数");
+    });
+});
+
 test("normalizeSpeech drops punctuation and case", () => {
   assert.equal(normalizeSpeech("好的，我记下了！"), "好的我记下了");
   assert.equal(normalizeSpeech("OK  OK"), "okok");

@@ -20,14 +20,21 @@ export class AudioPacer {
     return Math.max(0, this.until - now);
   }
 
-  /** Sends frames one per frameMs and holds the speaking window open until the tail. */
-  async play(frames, { now = Date.now(), shouldStop } = {}) {
+  /**
+   * Sends frames one per frameMs and holds the speaking window open until the tail.
+   *
+   * `onFrame(i)` 在每帧真正发出的时刻被调用。回声参考必须按这个节奏逐帧喂：
+   * 一次性把整句塞进去，AEC 会拿「还没播到的未来音频」当参考，把用户真实说的话
+   * 当成回声消掉（实测「确认」被削成「去。」）。
+   */
+  async play(frames, { now = Date.now(), shouldStop, onFrame } = {}) {
     const list = Array.from(frames);
     if (!list.length) return;
     this.until = Math.max(this.until, now + list.length * this.frameMs + this.tailMs);
     for (let i = 0; i < list.length; i++) {
       if (shouldStop && shouldStop()) return;
       this.send(list[i]);
+      if (onFrame) onFrame(i);
       if (i < list.length - 1) await this.sleep(this.frameMs);
     }
   }

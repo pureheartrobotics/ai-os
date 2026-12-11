@@ -98,3 +98,21 @@ test("reset clears the reference queue", () => {
   assert.equal(aec.stats().referenceQueued, 0);
   aec.destroy();
 });
+
+test("flushReference 丢掉没用掉的参考，避免污染下一轮", () => {
+  // 真机复现的 bug：按键说话时设备在上行结束就停了，参考队列里压着上一轮的旧音频。
+  // 下一轮用户开口，AEC 拿旧参考去对消，把用户的话削成碎片——
+  // 实测「确认」变成「去。」，一整句变成「这个。」。
+  const rate = 16000;
+  const aec = createEchoCanceller({ sampleRate: rate });
+  const ref = floatToPcm16(tone({ hz: 300, ms: 60, rate, amplitude: 0.05 }));
+
+  // 模拟播报：参考塞满队列，但设备没有持续上行，所以只消费几帧。
+  for (let i = 0; i < 40; i++) aec.pushReference(ref);
+  for (let i = 0; i < 3; i++) aec.process(ref);
+  assert.ok(aec.stats().referenceQueued > 0, "前提：队列里还有残留参考");
+
+  aec.flushReference();
+  assert.equal(aec.stats().referenceQueued, 0, "flush 之后不该再有残留");
+  aec.destroy();
+});
