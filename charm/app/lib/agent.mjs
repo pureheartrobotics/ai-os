@@ -20,6 +20,7 @@ import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs
 import { recordModelCall } from "./metrics.mjs";
 import { sendMail, sendConfig } from "./mail-send.mjs";
 import { appendMessage, recentMessages, trimHistory } from "./history.mjs";
+import { confirmationLine, matchApprovalIntent, scopeForIntent } from "./confirm.mjs";
 import {
   cachedSummary,
   mailConfig,
@@ -391,6 +392,42 @@ const CONNECTOR_FOR = {
 const NEVER_AUTO = new Set(["mail_send"]);
 /** Exposed so the "never auto-send" rule can be asserted, not just documented. */
 export const __neverAutoForTests = NEVER_AUTO;
+
+/**
+ * Handle a bare "确认 / 取消" against the oldest pending approval.
+ *
+ * Returns a finished turn, or null when the text is not a decision (or there is
+ * nothing waiting). Deliberately narrow: only a standalone short phrase counts,
+ * so "确认一下明天天气" still goes to the model.
+ */
+async function tryVerbalDecision(userKey, userText) {
+  const intent = matchApprovalIntent(userText);
+  if (!intent) return null;
+
+  const pending = await listPendingApprovals(userKey);
+  const first = pending[0];
+  if (!first) return null;
+
+  const allow = intent !== "deny";
+  const result = await resolveApproval(userKey, first.id, allow, {
+    scope: scopeForIntent(intent),
+  });
+  const line = confirmationLine({ allowed: allow && result.applied?.ok !== false, applied: result.applied });
+
+  // Record it like any other exchange so "刚才那个确认了吗" has an answer.
+  await saveExchange(userKey, userText, line);
+
+  return {
+    reply: line,
+    pending_approvals: [],
+    clarification_needed: [],
+    tool_trace: [{ name: first.connector + "." + first.action, pending: false }],
+    sample_mode: !KEY_AVAILABLE,
+    used_web_tools: false,
+    egress_restricted: false,
+    taint_sources: [],
+  };
+}
 
 /**
  * Persist one exchange.
@@ -791,6 +828,13 @@ export function assessTaint({ calendarText = "", mailText = "", memoryBlock = ""
 
 export async function runTurn(userKey, userText) {
   const state = await getUserState(userKey);
+
+  // A bare "确认" is an answer to the pending question, not a new turn. The voice
+  // path already behaved this way; the web path did not, so saying "确认" there
+  // made the model propose the same write again — the same reminder queued twice.
+  const decided = await tryVerbalDecision(userKey, userText);
+  if (decided) return decided;
+
   let raw;
   if (!KEY_AVAILABLE) {
     raw = mockReply(userText);
