@@ -427,6 +427,10 @@ wss.on("connection", async (ws, req) => {
     echoDropped: 0,
     // The reminder we last read out, so "做完了" has something to close.
     openReminder: null,
+    // Announcement ids whose candidate list has already been spoken. "Spoken" is
+    // a property of this device, not of the row: another device may still need to
+    // say it, so the server never marks a brief as consumed.
+    spokenBriefs: new Set(),
   };
 
   log("connected", deviceId, "->", userKey);
@@ -548,6 +552,9 @@ function startReminderLoop(ws, session) {
   if (REMINDER_POLL_MS <= 0) return;
   const timer = setInterval(() => {
     announceDueReminders(ws, session).catch((e) => log("reminder", e.message));
+    // Separate pass: the candidate list is filled in behind the reminder, so it
+    // is usually not ready when the reminder is spoken.
+    speakReadyBriefs(ws, session).catch((e) => log("brief", e.message));
   }, REMINDER_POLL_MS);
   timer.unref?.();
   session.reminderTimer = timer;
@@ -606,6 +613,59 @@ async function announceDueReminders(ws, session) {
     const last = due[due.length - 1];
     if (session.abortGen === gen && last) {
       await speakChunks(ws, session, [followUpPrompt(last.text)]);
+    }
+  } finally {
+    if (session.abortGen === gen) {
+      sendJson(ws, { session_id: session.id, type: "tts", state: "stop" });
+    }
+  }
+}
+
+/**
+ * Say the candidate list for a reminder whose brief finished generating.
+ *
+ * A reminder fires the moment it is due; the candidates are a web lookup that
+ * lands tens of seconds later. Speaking them in the same breath would delay the
+ * reminder, so they are said on a later tick — the device user hears "提醒你…"
+ * on time and "我查了几家…" shortly after.
+ *
+ * Only names and the most useful fact are spoken. A device has a speaker, not a
+ * screen: reading a URL aloud is noise.
+ */
+async function speakReadyBriefs(ws, session) {
+  if (session.busy || session.listening || session.pacer?.isSpeaking()) return;
+  if (ws.readyState !== ws.OPEN) return;
+
+  const result = await charmApi("ready_briefs", {
+    method: "POST",
+    body: { user_key: session.userKey },
+  }).catch((e) => {
+    log("ready_briefs", e.message);
+    return { briefs: [] };
+  });
+
+  const fresh = (result.briefs || []).filter((b) => !session.spokenBriefs.has(b.announcementId));
+  if (!fresh.length) return;
+
+  session.abortGen += 1;
+  session.aborted = false;
+  const gen = session.abortGen;
+  sendJson(ws, { session_id: session.id, type: "tts", state: "start" });
+  try {
+    for (const brief of fresh) {
+      if (session.abortGen !== gen) break;
+      session.spokenBriefs.add(brief.announcementId);
+
+      const names = brief.brief
+        .slice(0, 3)
+        .map((item) => String(item.title || "").trim())
+        .filter(Boolean);
+      if (!names.length) continue;
+
+      // Spoken form: the names only. Details and links belong on a screen.
+      const line = `我查了几家，${names.join("、")}。详情在网页上，链接已经放在下面了。`;
+      await speakChunks(ws, session, [line]);
+      log("spoke brief", brief.announcementId, names.length);
     }
   } finally {
     if (session.abortGen === gen) {
