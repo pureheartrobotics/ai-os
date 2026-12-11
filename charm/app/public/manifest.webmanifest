@@ -2,7 +2,7 @@
   "name": "D老师",
   "short_name": "D老师",
   "description": "DeepSeek 驱动的口袋助理 D老师",
-  "start_url": "/",
+  "start_url": ".",
   "display": "standalone",
   "background_color": "#eef3ff",
   "theme_color": "#4d6bfe",

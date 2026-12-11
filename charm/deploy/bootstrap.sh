@@ -178,21 +178,35 @@ fi
 
 # ---------- 3. 数据库 ----------
 say "数据库"
-DB_PASSWORD_FILE=/etc/charm/db-password
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 750 /etc/charm
 
+# 角色密码只存在一个地方：`$ENV_FILE` 里的 DATABASE_URL。
+#
+# 原来有两份：一个 `/etc/charm/db-password` 文件，加上 env 里抄一遍。运行时没有任何
+# 代码读那个文件——它只是同一个秘密的第二份副本。改密码要动两处，改一处就留下一个
+# 显示旧密码的文件。多一份备份看起来更安全，实际是更多泄露面、更少的确定性。
+#
+# 密码经 **stdin** 传给 psql（heredoc），不写进 argv：`ps` 能看到命令行参数，看不到
+# 标准输入。原注释声称「不出现在 ps」，但当时用的 `-c "create role ... password '...'"`
+# 其实是看得见的——那句话是错的，顺手修掉。
 if sudo -u postgres psql -tAc "select 1 from pg_roles where rolname='$SERVICE_USER'" | grep -q 1; then
 	echo "角色 $SERVICE_USER 已存在（不重置密码）"
+	# 已有角色时密码必须沿用现有配置，否则新生成的 env 会和库对不上。
+	DB_PASSWORD="$(grep -E '^DATABASE_URL=' "$ENV_FILE" 2>/dev/null | sed -E 's|.*://[^:]+:([^@]+)@.*|\1|' || true)"
+	if [[ -z "${DB_PASSWORD:-}" && -f /etc/charm/db-password ]]; then
+		# 老机器：从遗留文件读一次，此后不再依赖它。
+		DB_PASSWORD="$(cat /etc/charm/db-password)"
+		warn "从遗留的 /etc/charm/db-password 读取密码；确认 $ENV_FILE 正确后可以删除该文件"
+	fi
 else
-	# 密码只写进 600 的文件，不出现在 ps 或 shell 历史里。
-	umask 077
-	head -c 24 /dev/urandom | base64 | tr -d '/+=' >"$DB_PASSWORD_FILE"
-	umask 022
-	sudo -u postgres psql -q -c "create role $SERVICE_USER login password '$(cat "$DB_PASSWORD_FILE")'"
+	DB_PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+	# heredoc 进 stdin：密码不进 argv，`ps` 看不到。
+	sudo -u postgres psql -q <<SQL
+\set pw '${DB_PASSWORD}'
+create role ${SERVICE_USER} login password :'pw';
+SQL
 	echo "已创建角色 $SERVICE_USER"
 fi
-chown "$SERVICE_USER:$SERVICE_USER" "$DB_PASSWORD_FILE"
-chmod 600 "$DB_PASSWORD_FILE"
 
 if sudo -u postgres psql -tAc "select 1 from pg_database where datname='charm'" | grep -q 1; then
 	echo "数据库 charm 已存在"
@@ -293,7 +307,7 @@ if [[ -f "$ENV_FILE" ]]; then
 else
 	umask 077
 	cat >"$ENV_FILE" <<EOF
-DATABASE_URL=postgresql://$SERVICE_USER:$(cat "$DB_PASSWORD_FILE")@127.0.0.1:5432/charm
+DATABASE_URL=postgresql://$SERVICE_USER:${DB_PASSWORD:-}@127.0.0.1:5432/charm
 CHARM_INTERNAL_TOKEN=$(head -c 32 /dev/urandom | base64 | tr -d '/+=')
 CHARM_OWNER_TOKEN=$(head -c 32 /dev/urandom | base64 | tr -d '/+=')
 CHARM_TZ_OFFSET_MINUTES=480

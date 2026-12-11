@@ -1,4 +1,4 @@
-import { replySegments, shortTime, speakableText, splitSentences } from "/format.js";
+import { replySegments, shortTime, speakableText, splitSentences } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -53,8 +53,30 @@ const gateLine = $("gateLine");
 const mainEl = document.querySelector("main.shell");
 const player = $("player");
 
+/**
+ * 这个页面挂在哪个路径前缀下。
+ *
+ * 多人共用一台机器时，每个人有自己的入口：
+ *
+ *     https://<host>/u/alice/
+ *     https://<host>/u/bob/
+ *
+ * 浏览器里 `localStorage` 按 **origin（协议+主机+端口）** 隔离，**不看路径**——
+ * 这一条实测过：在 `/u/alice/` 写入的令牌，在 `/u/bob/` 读得到。所以光靠路径分不开
+ * 两个人的登录状态，令牌的存储键必须也按前缀区分（见 OWNER_TOKEN_KEY）。
+ *
+ * nginx 会把前缀剥掉再转给各自的实例（`proxy_pass ...:18800/`），所以服务端不需要
+ * 知道 `/u/alice` 这回事；这里是唯一需要知道它的地方。
+ */
+function pathPrefix() {
+  const p = window.location.pathname;
+  // 去掉结尾的斜杠与可能的文件名，留下目录部分："/u/alice/" → "/u/alice"，"/" → ""。
+  const dir = p.replace(/[^/]*$/, "").replace(/\/$/, "");
+  return dir;
+}
+
 function apiBase() {
-  return window.location.origin;
+  return `${window.location.origin}${pathPrefix()}`;
 }
 
 /**
@@ -67,7 +89,7 @@ function apiBase() {
  * Attached only for this origin's own API paths: sending it to any other host
  * would leak the installation's only credential.
  */
-const OWNER_TOKEN_KEY = "charm.ownerToken";
+const OWNER_TOKEN_KEY = `charm.ownerToken${pathPrefix() ? `:${pathPrefix()}` : ""}`;
 
 function ownerToken() {
   try {
