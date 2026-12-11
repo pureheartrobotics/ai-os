@@ -10,6 +10,14 @@
 #   3. 按天数清理旧文件，避免磁盘被慢慢吃满。
 set -euo pipefail
 
+# 不继承调用者的工作目录。
+#
+# cron 以 charm 身份运行、HOME 是 /root；手动调试时常见 `sudo -u charm`，同样
+# 落在一个它进不去的目录里。脚本本身不会因此读错文件（路径全是绝对路径），但
+# 结尾的 find 清理会报 "Failed to restore initial working directory" 并以 1 退出
+# ——备份文件其实写成了，退出码却说失败，定时任务里这种「假失败」最容易被忽略。
+cd /
+
 DEST="${1:?用法: charm-backup <目标目录> [保留天数]}"
 KEEP_DAYS="${2:-14}"
 
