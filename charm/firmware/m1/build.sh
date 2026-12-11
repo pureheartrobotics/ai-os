@@ -11,6 +11,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$HERE"
 
+ARDUINO_CLI="${ARDUINO_CLI:-$(command -v arduino-cli || echo /tmp/acli/arduino-cli)}"
+if [[ ! -x "$ARDUINO_CLI" ]]; then
+  echo "找不到 arduino-cli（请安装到 PATH 或设置 ARDUINO_CLI）" >&2
+  exit 1
+fi
+
 FQBN="esp32:esp32:esp32s3:PartitionScheme=huge_app,CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M"
 
 FLAGS=(
@@ -21,11 +27,12 @@ FLAGS=(
   -DTFT_MISO=-1
   -DTFT_MOSI=11
   -DTFT_SCLK=12
-  -DTFT_CS=10
+  -DTFT_CS=-1
   -DTFT_DC=9
   -DTFT_RST=14
   -DTFT_BL=13
-  -DTFT_BACKLIGHT_ON=HIGH
+  -DTFT_BACKLIGHT_ON=LOW
+  -DTFT_SPI_MODE=SPI_MODE3
   -DLOAD_GLCD=1
   -DLOAD_FONT2=1
   -DLOAD_FONT4=1
@@ -43,7 +50,7 @@ if [[ "${1:-}" == "--upload" ]]; then
     echo "用法：./build.sh --upload /dev/ttyACM0" >&2
     exit 1
   fi
-  arduino-cli compile --fqbn "$FQBN" "${ARGS[@]}" --upload -p "$PORT" .
+  "$ARDUINO_CLI" compile --fqbn "$FQBN" "${ARGS[@]}" --upload -p "$PORT" .
 else
-  arduino-cli compile --fqbn "$FQBN" "${ARGS[@]}" .
+  "$ARDUINO_CLI" compile --fqbn "$FQBN" "${ARGS[@]}" .
 fi

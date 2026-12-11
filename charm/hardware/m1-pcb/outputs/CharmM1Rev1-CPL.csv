@@ -1,0 +1,66 @@
+Designator,Device,Footprint,Mid X,Mid Y,Ref X,Ref Y,Pad X,Pad Y,Pins,Layer,Rotation,SMD,Comment,Value,Type,Supplier,Datasheet
+C1,CL10A106KP8NNNC,C0603,12.954mm,-9.652mm,12.954mm,-9.652mm,12.954mm,-10.352mm,2,T,90,Yes,10uF,10uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A106KP8NNNC/20411.html
+C2,CC0603KRX7R9BB104,C0603,12.954mm,-12.7mm,12.954mm,-12.7mm,12.954mm,-13.4mm,2,T,90,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C3,CL10A105KB8NNNC,C0603,12.954mm,-18.796mm,12.954mm,-18.796mm,12.954mm,-19.496mm,2,T,90,Yes,1uF,1uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A105KB8NNNC/16531.html
+C4,CC0603KRX7R9BB104,C0603,11.049mm,-7.747mm,11.049mm,-7.747mm,10.349mm,-7.747mm,2,T,0,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C5,CL10A106KP8NNNC,C0603,4.191mm,-28.067mm,4.191mm,-28.067mm,3.491mm,-28.067mm,2,T,0,Yes,10uF,10uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A106KP8NNNC/20411.html
+C6,CL10A106KP8NNNC,C0603,8.128mm,-28.067mm,8.128mm,-28.067mm,7.428mm,-28.067mm,2,T,0,Yes,10uF,10uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A106KP8NNNC/20411.html
+C7,CC0603KRX7R9BB104,C0603,10.414mm,-34.163mm,10.414mm,-34.163mm,9.714mm,-34.163mm,2,T,0,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C8,CL10A106KP8NNNC,C0603,11.811mm,-40.132mm,11.811mm,-40.132mm,11.811mm,-40.832mm,2,T,90,Yes,10uF,10uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A106KP8NNNC/20411.html
+C9,CC0603KRX7R9BB104,C0603,11.811mm,-43.053mm,11.811mm,-43.053mm,11.811mm,-43.753mm,2,T,90,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C10,CL21A226MAQNNNE,C0805,10.795mm,-46.609mm,10.795mm,-46.609mm,9.795mm,-46.609mm,2,T,0,Yes,22uF,22uF,,LCSC,https://item.szlcsc.com/datasheet/CL21A226MAQNNNE/46786.html
+C11,CC0603KRX7R9BB104,C0603,7.493mm,-46.609mm,7.493mm,-46.609mm,6.793mm,-46.609mm,2,T,0,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C12,CC0603JRNPO9BN220,C0603,18.923mm,-46.101mm,18.923mm,-46.101mm,18.923mm,-46.801mm,2,T,90,Yes,22pF,22pF,,LCSC,https://item.szlcsc.com/datasheet/CC0603JRNPO9BN220/106835.html
+C13,CL10A106KP8NNNC,C0603,37.719mm,-7.239mm,37.719mm,-7.239mm,37.019mm,-7.239mm,2,T,0,Yes,10uF,10uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A106KP8NNNC/20411.html
+C14,CC0603KRX7R9BB104,C0603,40.767mm,-7.493mm,40.767mm,-7.493mm,40.067mm,-7.493mm,2,T,0,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C15,CC0603KRX7R9BB104,C0603,36.449mm,-10.668mm,36.449mm,-10.668mm,36.449mm,-11.368mm,2,T,90,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C16,CC0603KRX7R9BB104,C0603,36.449mm,-13.97mm,36.449mm,-13.97mm,36.449mm,-14.67mm,2,T,90,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C17,CL10A105KB8NNNC,C0603,44.323mm,-17.018mm,44.323mm,-17.018mm,44.323mm,-17.718mm,2,T,90,Yes,1uF,1uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A105KB8NNNC/16531.html
+C18,CL10A105KB8NNNC,C0603,46.355mm,-13.335mm,46.355mm,-13.335mm,46.355mm,-14.035mm,2,T,90,Yes,1uF,1uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A105KB8NNNC/16531.html
+C19,CC0603KRX7R9BB104,C0603,41.91mm,-4.826mm,41.91mm,-4.826mm,41.21mm,-4.826mm,2,T,0,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C20,CL10A105KB8NNNC,C0603,43.942mm,-13.335mm,43.942mm,-13.335mm,43.942mm,-14.035mm,2,T,90,Yes,1uF,1uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A105KB8NNNC/16531.html
+C21,CC0603KRX7R9BB104,C0603,41.783mm,-29.464mm,41.783mm,-29.464mm,41.083mm,-29.464mm,2,T,0,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C22,220UF10V6.3x5.4VT,CAP-SMD_BD6.3-L6.6-W6.6-LS7.6-RD,36.957mm,-45.466mm,36.957mm,-45.466mm,34.287mm,-45.466mm,2,T,0,Yes,220uF,220uF,,LCSC,https://item.szlcsc.com/datasheet/220UF10V6.3x5.4VT/50857169.html
+C23,CC0603KRX7R9BB104,C0603,45.339mm,-32.512mm,45.339mm,-32.512mm,45.339mm,-33.212mm,2,T,90,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C24,CL10A105KB8NNNC,C0603,36.449mm,-39.116mm,36.449mm,-39.116mm,36.449mm,-39.816mm,2,T,90,Yes,1uF,1uF,,LCSC,https://item.szlcsc.com/datasheet/CL10A105KB8NNNC/16531.html
+C25,CC0603KRX7R9BB104,C0603,17.018mm,-28.448mm,17.018mm,-28.448mm,16.318mm,-28.448mm,2,T,0,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+C26,CC0603KRX7R9BB104,C0603,37.973mm,-29.464mm,37.973mm,-29.464mm,37.273mm,-29.464mm,2,T,0,Yes,CC0603KRX7R9BB104,100nF,,LCSC,https://item.szlcsc.com/datasheet/CC0603KRX7R9BB104/15331.html
+D1,SS34_C8678,SMA_L4.3-W2.6-LS5.2-RD,4.699mm,-31.623mm,4.699mm,-31.623mm,2.499mm,-31.623mm,2,T,0,Yes,SS34,,,LCSC,https://item.szlcsc.com/datasheet/SS34/9178.html
+FB1,UPZ1608U601-1R3TF,L0603,37.719mm,-4.572mm,37.719mm,-4.572mm,37.019mm,-4.572mm,2,T,0,Yes,UPZ1608U601-1R3TF,,,LCSC,https://item.szlcsc.com/datasheet/UPZ1608U601-1R3TF/98205.html
+J1,TYPE-C-31-M-12,USB-C_SMD-TYPE-C-31-M-12_1,25.908mm,-45.212mm,25.908mm,-45.212mm,30.233mm,-43.506mm,16,T,0,No,TYPE-C-31-M-12,,,LCSC,https://item.szlcsc.com/datasheet/TYPE-C-31-M-12/177331.html
+L1,NR4018S2R2MT,IND-SMD_NR4018S4R7MT,15.113mm,-45.72mm,15.113mm,-45.72mm,13.613mm,-45.72mm,2,T,0,Yes,2.2uH,2.2uH,-,LCSC,https://item.szlcsc.com/datasheet/NR4018S2R2MT/30385055.html
+LED2,KT-0603R,LED-SMD_L1.6-W0.8-R-RD,10.414mm,-17.526mm,10.414mm,-17.526mm,11.164mm,-17.526mm,2,T,0,Yes,KT-0603R,,,LCSC,https://item.szlcsc.com/datasheet/KT-0603R/2659.html
+Q1,AO3401A_C15127,SOT-23_L2.9-W1.3-P1.90-LS2.4-BR,10.033mm,-31.115mm,10.033mm,-31.115mm,11.183mm,-32.065mm,3,T,0,Yes,AO3401A,,-,LCSC,https://item.szlcsc.com/datasheet/AO3401A/15801.html
+Q2,AO3400A_C20917,SOT-23-3_L2.9-W1.3-P1.90-LS2.4-BR,32.766mm,-28.448mm,32.766mm,-28.448mm,33.766mm,-29.398mm,3,T,0,Yes,AO3400A,,N-Channel,LCSC,https://item.szlcsc.com/datasheet/AO3400A/21629.html
+R1,0603WAF1002T5E,R0603,12.954mm,-15.748mm,12.954mm,-15.748mm,12.954mm,-16.501mm,2,T,90,Yes,10kΩ,10kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1002T5E/26547.html
+R2,0603WAF5101T5E,R0603,21.971mm,-38.354mm,21.971mm,-38.354mm,21.971mm,-39.107mm,2,T,90,Yes,5.1kΩ,5.1kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF5101T5E/23913.html
+R3,0603WAF5101T5E,R0603,29.845mm,-38.354mm,29.845mm,-38.354mm,29.845mm,-39.107mm,2,T,90,Yes,5.1kΩ,5.1kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF5101T5E/23913.html
+R4,0603WAF2001T5E,R0603,13.081mm,-22.352mm,13.081mm,-22.352mm,13.081mm,-23.105mm,2,T,90,Yes,2kΩ,2kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF2001T5E/23702.html
+R5,0603WAF1001T5E,R0603,13.081mm,-25.654mm,13.081mm,-25.654mm,13.081mm,-26.407mm,2,T,90,Yes,1kΩ,1kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1001T5E/21904.html
+R6,0603WAF1002T5E,R0603,13.081mm,-29.972mm,13.081mm,-29.972mm,13.081mm,-30.725mm,2,T,90,Yes,10kΩ,10kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1002T5E/26547.html
+R7,0603WAF1003T5E,R0603,13.589mm,-33.909mm,13.589mm,-33.909mm,12.836mm,-33.909mm,2,T,0,Yes,0603WAF1003T5E,100kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1003T5E/26546.html
+R8,0603WAF1003T5E,R0603,13.589mm,-36.195mm,13.589mm,-36.195mm,12.836mm,-36.195mm,2,T,0,Yes,0603WAF1003T5E,100kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1003T5E/26546.html
+R9,0603WAF1003T5E,R0603,18.923mm,-39.497mm,18.923mm,-39.497mm,18.923mm,-40.25mm,2,T,90,Yes,0603WAF1003T5E,100kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1003T5E/26546.html
+R10,0603WAF2202T5E,R0603,18.923mm,-42.799mm,18.923mm,-42.799mm,18.923mm,-43.552mm,2,T,90,Yes,22kΩ,22kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF2202T5E/32812.html
+R11,0603WAF4701T5E,R0603,36.449mm,-17.399mm,36.449mm,-17.399mm,36.449mm,-18.152mm,2,T,90,Yes,4.7kΩ,4.7kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF4701T5E/23889.html
+R12,0603WAF4701T5E,R0603,39.624mm,-19.431mm,39.624mm,-19.431mm,38.871mm,-19.431mm,2,T,0,Yes,4.7kΩ,4.7kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF4701T5E/23889.html
+R13,0603WAF330JT5E,R0603,36.449mm,-21.082mm,36.449mm,-21.082mm,36.449mm,-21.835mm,2,T,90,Yes,33Ω,33Ω,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF330JT5E/23867.html
+R14,0603WAF1002T5E,R0603,41.783mm,-31.75mm,41.783mm,-31.75mm,41.03mm,-31.75mm,2,T,0,Yes,10kΩ,10kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1002T5E/26547.html
+R15,0603WAF1003T5E,R0603,36.449mm,-35.56mm,36.449mm,-35.56mm,36.449mm,-36.313mm,2,T,90,Yes,0603WAF1003T5E,100kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1003T5E/26546.html
+R16,0603WAF1002T5E,R0603,28.956mm,-28.448mm,28.956mm,-28.448mm,28.203mm,-28.448mm,2,T,0,Yes,10kΩ,10kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1002T5E/26547.html
+R17,0603WAF1002T5E,R0603,37.973mm,-31.75mm,37.973mm,-31.75mm,37.22mm,-31.75mm,2,T,0,Yes,10kΩ,10kΩ,Thick Film Resistor,LCSC,https://item.szlcsc.com/datasheet/0603WAF1002T5E/26547.html
+SW2,TS-1187A-B-A-B,SW-SMD_4P-L5.1-W5.1-P3.70-LS6.5-TL_H1.5,5.969mm,-8.763mm,5.969mm,-8.763mm,2.969mm,-6.888mm,4,T,0,Yes,TS-1187A-B-A-B,,,LCSC,https://item.szlcsc.com/datasheet/TS-1187A-B-A-B/299976.html
+SW3,TS-1187A-B-A-B,SW-SMD_4P-L5.1-W5.1-P3.70-LS6.5-TL_H1.5,5.969mm,-14.605mm,5.969mm,-14.605mm,2.969mm,-12.73mm,4,T,0,Yes,TS-1187A-B-A-B,,,LCSC,https://item.szlcsc.com/datasheet/TS-1187A-B-A-B/299976.html
+SW4,K3-1296S-E1,SW-TH_K3-1296S-E1,3.175mm,-21.717mm,3.175mm,-21.717mm,4.763mm,-23.965mm,7,T,0,Yes,K3-1296S-E1,,,LCSC,https://item.szlcsc.com/datasheet/K3-1296S-E1/140241.html
+U1,ESP32-S3-WROOM-1-N16R8,WIRELM-SMD_ESP32-S3-WROOM-1,25.019mm,-16.256mm,25.019mm,-16.256mm,16.269mm,-7.361mm,49,T,0,Yes,2.4GHz,2.4GHz,,LCSC,https://item.szlcsc.com/datasheet/ESP32-S3-WROOM-1-N16R8/3198300.html
+U3,TP4056-42-ESOP8,ESOP-8_L4.9-W3.9-P1.27-LS6.0-BL-EP,9.398mm,-22.86mm,9.398mm,-22.86mm,7.493mm,-25.768mm,9,T,0,Yes,TP4056-42-ESOP8,,,LCSC,https://item.szlcsc.com/datasheet/TP4056-42-ESOP8/17264.html
+U4,SY8089AAAC,SOT-23-5_L3.0-W1.7-P0.95-LS2.8-BR,15.113mm,-41.148mm,15.113mm,-41.148mm,16.413mm,-42.098mm,5,T,0,Yes,SY8089AAAC,,,LCSC,https://item.szlcsc.com/datasheet/SY8089AAAC/80125.html
+U5,ES8311,WQFN-20_L3.0-W3.0-P0.40-BL-EP1.7,40.005mm,-15.24mm,40.005mm,-15.24mm,39.205mm,-16.74mm,21,T,0,Yes,ES8311,,Encoder/decoder,LCSC,https://item.szlcsc.com/datasheet/ES8311/1044199.html
+U6,NS4150B_C189961,MSOP-8_L3.0-W3.0-P0.65-LS5.0-BL,40.386mm,-36.957mm,40.386mm,-36.957mm,39.411mm,-39.103mm,8,T,0,Yes,NS4150B,,,LCSC,https://item.szlcsc.com/datasheet/NS4150B/207582.html
+J2,B2B-PH-SM4-TB(LF)(SN),CONN-SMD_B2B-PH-SM4-TB-LF-SN,5.461mm,-38.989mm,5.461mm,-38.989mm,6.463mm,-37.833mm,4,T,0,Yes,B2B-PH-SM4-TB(LF)(SN),,,LCSC,https://item.szlcsc.com/datasheet/B2B-PH-SM4-TB(LF)(SN)/171732.html
+J4,PZ254-1-07-W-8.5,HDR-TH_7P-P2.54-H-M-W10.4,25.019mm,-30.988mm,25.019mm,-30.988mm,17.399mm,-30.988mm,7,T,0,No,PZ254-1-07-W-8.5,,,LCSC,https://item.szlcsc.com/datasheet/PZ254-1-07-W-8.5/3132625.html
+SW1,K2-1114SA-A4SW-06,KEY-SMD_4P-L4.8-W4.6-P1.70-LS6.2,47.879mm,-24.384mm,47.879mm,-24.384mm,47.029mm,-26.984mm,4,T,90,Yes,K2-1114SA-A4SW-06,,,LCSC,https://item.szlcsc.com/datasheet/K2-1114SA-A4SW-06/147978.html
+J3,533980271_C122410,CONN-SMD_2P-P1.25_053398-0X71,45.593mm,-39.243mm,45.593mm,-39.243mm,44.143mm,-39.873mm,4,T,90,Yes,533980271,,,LCSC,https://www.molex.com/content/dam/molex/molex-dot-com/products/automated/en-us/salesdrawingpdf/533/53398/533980271_sd.pdf?inline
+LED1,WS2812C-2020-V6,LED-SMD_4P-L2.2-W2.0-P1.00_WS2815C-2020-4P,9.017mm,-4.953mm,9.017mm,-4.953mm,8.152mm,-4.403mm,4,T,0,Yes,WS2812C-2020-V6,,,LCSC,https://item.szlcsc.com/datasheet/WS2812C-2020-V6/58793759.html
+MK1,LMA3729T381-OAC03,SMD-4_L3.8-W3.0-P1.70_CMM-3729AT-42316-TR,45.974mm,-9.017mm,45.974mm,-9.017mm,46.824mm,-7.787mm,4,T,0,Yes,LMA3729T381-OAC03,,,LCSC,https://item.szlcsc.com/datasheet/LMA3729T381-OAC03/43077382.html
+U2,USBLC6-2SC6_C2827654,SOT-23-6_L2.9-W1.6-P0.95-LS2.8-BL,25.908mm,-38.354mm,25.908mm,-38.354mm,24.958mm,-39.503mm,6,T,0,Yes,USBLC6-2SC6,,ESD,LCSC,https://item.szlcsc.com/datasheet/USBLC6-2SC6/2973336.html

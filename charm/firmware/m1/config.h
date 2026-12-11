@@ -1,58 +1,69 @@
 /**
- * Charm M1 · 硬件配置
+ * Charm M1 · 硬件配置（打样版：ESP32-S3-N16R8 + ES8311 + NS4150B + 锂电池）
  *
- * 一块 ESP32-S3 挂件：按住侧键说话，云端回答，喇叭出声，小屏显示状态。
- *
- * 引脚按 docs/m1-bom.md 分配。改硬件时只改这一个文件。
+ * 引脚与 docs/m1-bom.md 一一对应（单一来源）。改硬件只改这里。
  */
 #pragma once
 
-// ---------- 服务器 ----------
-// 直连 IP 而不是域名：大陆地域的 80/443 绑域名需要 ICP 备案，未备案时阿里云
-// 会在网络层拦掉带域名的请求。IP 不受此限制，TLS 校验靠嵌入的自签证书完成。
+// ---------- 服务器默认值（均可通过 USB 串口命令写入 NVS 覆盖，免重烧） ----------
+// 直连 IP 而不是域名：大陆地域 80/443 绑域名需要 ICP 备案，未备案时阿里云在网络层
+// 拦掉带域名的请求；IP 不受此限制，TLS 校验靠嵌入的自签证书（server_cert.h）完成。
 #define CHARM_HOST "120.24.93.213"
 #define CHARM_PORT 443
 #define CHARM_PATH "/xiaozhi/v1/"
 
-// 配网时填这两个；正常使用时烧进固件。
+// 编译期兜底值；量产/打样板回来建议直接用 USB 串口命令写入 NVS：
+//   wifi <ssid> <password>
+//   token <device_token>
 #define WIFI_SSID "YOUR_WIFI_SSID"
 #define WIFI_PASS "YOUR_WIFI_PASSWORD"
-
-// 设备令牌：由网页「设置 › 配对新设备」生成，只有一次显示机会。
-// 不是 OWNER_TOKEN —— 那个是给人登录网页用的。
 #define DEVICE_TOKEN "PASTE_DEVICE_TOKEN_HERE"
 #define DEVICE_ID "m1-0001"
 
-// ---------- 屏幕 ST7789（SPI2）----------
+// ---------- ES8311 控制（I2C0，地址 0x18，CE 接地） ----------
+#define I2C_SDA 41
+#define I2C_SCL 42
+#define ES8311_ADDR 0x18
+
+// ---------- ES8311 音频（I2S0 单总线全双工） ----------
+// ADC 与 DAC 共用一组时钟，运行在 16 kHz / 16-bit，MCLK = 256 × Fs = 4.096 MHz。
+#define I2S_PORT I2S_NUM_0
+#define I2S_MCLK 16
+#define I2S_BCLK 17
+#define I2S_WS 18
+#define I2S_DOUT 8   // ESP32 -> ES8311 DSDIN（放音）
+#define I2S_DIN 7    // ES8311 ASDOUT -> ESP32（拾音）
+
+// ---------- NS4150B 功放使能（高有效，硬件必须有 100 kΩ 下拉防爆音） ----------
+#define PA_EN 48
+
+// ---------- 屏幕 ST7789VW（SPI2，7 针无 CS 模组：27.78×39.22 mm） ----------
+// 排针定义（2.54 mm 1×7P）：1:GND 2:VCC(3V3) 3:SCL 4:SDA 5:RES 6:DC 7:BLK
+// 无 CS 脚时 ST7789VW 必须跑 SPI_MODE3（见 build.sh）；
+// BLK 脚悬空为亮、拉低灭屏，硬件经 AO3400A NMOS(Q2) 接地：GPIO 13=LOW 亮屏，HIGH 息屏。
 #define LCD_SCLK 12
 #define LCD_MOSI 11
-#define LCD_CS 10
+#define LCD_CS -1
 #define LCD_DC 9
 #define LCD_RST 14
 #define LCD_BL 13
 #define LCD_W 240
 #define LCD_H 240
 
-// ---------- 麦克风 INMP441（I2S0 收）----------
-#define MIC_SCK 5
-#define MIC_WS 4
-#define MIC_SD 6
-#define I2S_MIC_PORT I2S_NUM_0
-
-// ---------- 功放 MAX98357A（I2S1 发）----------
-#define SPK_BCLK 16
-#define SPK_LRC 17
-#define SPK_DIN 15
-#define I2S_SPK_PORT I2S_NUM_1
-
-// ---------- 其它 ----------
-#define BTN_TALK 0   // 内部上拉，按下为低；同时是 BOOT，别在上电时按住
+// ---------- 交互与状态 ----------
+// 侧按说话键走非 Strapping 脚 GPIO 21（GPIO 0 保留给沉板 BOOT 键，避免开机误按进下载模式）。
+#define BTN_TALK 21
 #define LED_STATUS 38
 
+// ---------- 电池与充电监测 ----------
+// VBAT 经 100k/100k（1%）分压接到 ADC1_CH0（GPIO 1）；ESP32-S3 开 Wi-Fi 时只有 ADC1 可用。
+#define VBAT_SENSE 1
+#define VBAT_DIVIDER 2.0f
+#define CHRG_STAT 2  // 接 TP4056 CHRG#（充电时拉低，内部上拉）
+
 // ---------- 音频参数 ----------
-// 上行 16 kHz / 下行 24 kHz：与网关的 Opus 配置一致，改这里必须同步改网关。
-#define UPLINK_RATE 16000
-#define DOWNLINK_RATE 24000
+// 网关上行吃 16 kHz Opus、下行发 24 kHz Opus；Opus 解码器原生支持将 24 kHz 码流
+// 直接解码成 16 kHz PCM（RFC 6716），因此设备端收发统一跑 16 kHz 全双工，无需切时钟。
+#define AUDIO_RATE 16000
 #define FRAME_MS 60
-#define UPLINK_SAMPLES (UPLINK_RATE * FRAME_MS / 1000)   // 960
-#define DOWNLINK_SAMPLES (DOWNLINK_RATE * FRAME_MS / 1000) // 1440
+#define FRAME_SAMPLES (AUDIO_RATE * FRAME_MS / 1000)  // 960
