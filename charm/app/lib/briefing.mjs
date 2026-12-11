@@ -164,10 +164,87 @@ export function spokenTime(iso, offsetMinutes = 480) {
 }
 
 /**
+ * 把种子稳定地映射到 `[0, n)`。
+ *
+ * 为什么不用随机：播报在补发窗口里可能被重试（一次 SMTP 抖动就会重来一轮）。随机
+ * 会让同一天的两条播报措辞不同，用户看到「怎么说了两遍不一样的话」，测试也没法断言。
+ * 用日期当种子，同一天永远挑到同一句，换一天才换说法。
+ */
+export function pickIndex(seed, n) {
+  if (!n || n <= 0) return 0;
+  const s = String(seed ?? "");
+  let h = 2166136261; // FNV-1a 起点，够散且稳定
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h % n;
+}
+
+/** 从一组说法里按种子挑一句。空数组返回空串，调用方自己兜底。 */
+export function pickVariant(list, seed) {
+  if (!Array.isArray(list) || list.length === 0) return "";
+  return list[pickIndex(seed, list.length)];
+}
+
+/**
+ * 播报里那些每天重复的句式。
+ *
+ * 第 0 项是原来的写法，保留它有两个作用：老测试仍然成立；万一变体被改坏，
+ * 默认值也还是通顺的一句。
+ *
+ * 措辞会变，但**结构不变**——每个变体都带同样的信息（几个安排、哪几条提醒、
+ * 多少未读）。多样化只改说法，不改事实。
+ */
+const PHRASES = {
+  eventsLead: [
+    (n) => `今天有${n}个安排：`,
+    (n) => `今天安排了${n}件事：`,
+    (n) => `今天要处理${n}件事：`,
+  ],
+  allDayLead: [
+    () => "另外全天：",
+    () => "另外还有全天的：",
+  ],
+  remindersLead: [
+    (n) => `还有${n}条待办提醒：`,
+    (n) => `另外记着${n}件事：`,
+    (n) => `顺便提一下${n}条提醒：`,
+  ],
+  unread: [
+    (n) => `邮箱有${n}封未读。`,
+    (n) => `另外邮箱有${n}封未读。`,
+    (n) => `邮箱还压着${n}封未读。`,
+  ],
+  empty: [
+    () => "今天没有日程安排。",
+    () => "今天日程是空的。",
+  ],
+};
+
+/**
+ * 取一个句式。每个小节用自己的子种子，让问候、日程、提醒各自独立变化，
+ * 而不是整条播报共用一个索引（那样会显得像「整套换了一套模板」）。
+ *
+ * 空种子固定返回第 0 项（原始写法）。这是刻意的：调用方没传 seed 时（老代码、
+ * 测试）得到的必须还是原来那句，而不是碰巧哈希到某个变体——否则「默认行为不变」
+ * 就成了靠运气的说法。
+ */
+function phrase(key, seed, n) {
+  const list = PHRASES[key] || [];
+  if (!list.length) return "";
+  if (!seed) return list[0](n);
+  const fn = list[pickIndex(`${seed}:${key}`, list.length)] || list[0];
+  return fn(n);
+}
+/**
  * 拼出播报正文。
  *
  * 纯函数：传入已经取好的数据，返回一句话。这样「空的日子怎么说」「三条日程怎么
  * 排序」都能在测试里断言，而不是靠某天早上碰巧看到。
+ *
+ * `seed` 决定用哪一套措辞。默认空串就是原来的固定写法，所以老测试仍然成立；
+ * 实际调用时传日期，同一天永远得到同一句（见 pickIndex 的注释）。
  */
 export function composeBriefing({
   events = [],
@@ -176,6 +253,7 @@ export function composeBriefing({
   offsetMinutes = 480,
   maxItems = 5,
   greeting = "",
+  seed = "",
 } = {}) {
   const parts = [];
 
@@ -194,25 +272,25 @@ export function composeBriefing({
       const title = clean(e.summary, 60);
       return `${when ? `${when} ` : ""}${title}${where}`;
     });
-    parts.push(`今天有${timed.length}个安排：${spoken.join("；")}。`);
+    parts.push(`${phrase("eventsLead", seed, timed.length)}${spoken.join("；")}。`);
   }
   if (allDay.length) {
     const names = allDay.map((e) => clean(e.summary, 40)).join("、");
-    parts.push(`另外全天：${names}。`);
+    parts.push(`${phrase("allDayLead", seed, allDay.length)}${names}。`);
   }
   if (!timed.length && !allDay.length) {
     // 说「没有安排」而不是什么都不说：用户问的正是这件事，沉默不是答案。
-    parts.push("今天没有日程安排。");
+    parts.push(phrase("empty", seed, 0));
   }
 
   const upcoming = reminders.slice(0, 3);
   if (upcoming.length) {
     const names = upcoming.map((r) => clean(r.text, 40)).join("；");
-    parts.push(`还有${upcoming.length}条待办提醒：${names}。`);
+    parts.push(`${phrase("remindersLead", seed, upcoming.length)}${names}。`);
   }
 
   if (typeof unread === "number" && unread > 0 && unread <= MAX_BRIEFING_UNREAD) {
-    parts.push(`邮箱有${unread}封未读。`);
+    parts.push(phrase("unread", seed, unread));
   }
 
   return `${greeting}${parts.join("")}`.trim();
@@ -381,6 +459,8 @@ export async function maybeSendBriefing({
       ...data,
       offsetMinutes,
       greeting: greetingFor(now, offsetMinutes),
+      // 用日期做种子：同一天永远同一句措辞，换一天才换说法。
+      seed: due.day,
     });
   } catch (e) {
     // 拼不出来就退回名额，让下一轮再试——今天还没过完，不该因为一次数据库抖动

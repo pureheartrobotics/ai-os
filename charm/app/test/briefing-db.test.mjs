@@ -615,6 +615,8 @@ test("关掉这个开关时，空日子照常播报", async () => {
     sendEmail: async () => true,
   });
   assert.equal(r.sent, true);
-  assert.match(sent[0], /今天没有日程安排/);
+  // 断言「说的是今天没安排」，不钉死某一套措辞——措辞按日期变化，钉死具体文案会
+  // 让这条测试换一天就红，而它要验的是开关行为。
+  assert.match(sent[0], /(今天没有日程安排|今天日程是空的)/);
   await clean();
 });

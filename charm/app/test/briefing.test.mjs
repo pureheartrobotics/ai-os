@@ -17,6 +17,8 @@ import {
   hasSomethingToSay,
   onlyWithEventsFromEnv,
   parseBriefingTime,
+  pickIndex,
+  pickVariant,
   spokenTime,
   weekendsFromEnv,
 } from "../lib/briefing.mjs";
@@ -255,4 +257,68 @@ test("只在有安排的日子播报，默认开", () => {
   assert.equal(onlyWithEventsFromEnv({}), true);
   assert.equal(onlyWithEventsFromEnv({ CHARM_BRIEFING_ONLY_WITH_EVENTS: "1" }), true);
   assert.equal(onlyWithEventsFromEnv({ CHARM_BRIEFING_ONLY_WITH_EVENTS: "0" }), false);
+});
+
+test("同一天永远挑到同一句措辞", () => {
+  // 播报在补发窗口里可能被重试（一次 SMTP 抖动就会重来一轮）。如果措辞是随机的，
+  // 用户会看到同一天两条不一样的话，测试也没法断言。
+  const data = {
+    events: [{ summary: "产品评审", occurrenceStart: "2026-12-11T10:00:00+08:00" }],
+    reminders: [{ text: "交房租" }],
+    unread: 3,
+    offsetMinutes: 480,
+    greeting: "早上好。",
+  };
+  const a = composeBriefing({ ...data, seed: "2026-12-11" });
+  const b = composeBriefing({ ...data, seed: "2026-12-11" });
+  assert.equal(a, b, "同一个种子必须得到完全相同的一句");
+});
+
+test("换一天会换说法，但信息不变", () => {
+  // 多样化只改措辞，不改事实：几天里说出来的安排、提醒条数、未读数必须都一样。
+  const data = {
+    events: [{ summary: "产品评审", occurrenceStart: "2026-12-11T10:00:00+08:00" }],
+    reminders: [{ text: "交房租" }],
+    unread: 3,
+    offsetMinutes: 480,
+  };
+  const texts = new Set();
+  for (const day of ["2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"]) {
+    const t = composeBriefing({ ...data, seed: day });
+    texts.add(t);
+    // 无论哪套措辞，这三样事实都要在
+    assert.match(t, /产品评审/, `${day} 应当念出日程标题`);
+    assert.match(t, /交房租/, `${day} 应当念出提醒`);
+    assert.match(t, /3/, `${day} 应当带未读数`);
+  }
+  assert.ok(texts.size > 1, `几天下来应当出现不止一种说法，实际只有 ${texts.size} 种`);
+});
+
+test("不传 seed 时用原来的固定写法", () => {
+  // 「默认行为不变」必须是确定的，而不是碰巧哈希到第 0 个变体。
+  const text = composeBriefing({
+    events: [{ summary: "产品评审", occurrenceStart: "2026-12-11T10:00:00+08:00" }],
+    reminders: [{ text: "交房租" }],
+    unread: 3,
+    offsetMinutes: 480,
+  });
+  assert.match(text, /^今天有1个安排：/);
+  assert.match(text, /还有1条待办提醒：/);
+  assert.match(text, /邮箱有3封未读。/);
+});
+
+test("pickIndex 稳定且落在范围内", () => {
+  // 纯函数的底座：同样的种子同样结果，且永远不越界。
+  for (const seed of ["2026-12-11", "", "abc", "很长的一串中文种子"]) {
+    const first = pickIndex(seed, 3);
+    assert.equal(pickIndex(seed, 3), first, `种子 ${seed} 应当稳定`);
+    assert.ok(first >= 0 && first < 3, `索引必须在 [0,3)：${first}`);
+  }
+  assert.equal(pickIndex("任意", 0), 0, "n<=0 时退回 0，不能 NaN");
+});
+
+test("pickVariant 空数组返回空串", () => {
+  // 调用方自己兜底，这里不能返回 undefined 让下游炸。
+  assert.equal(pickVariant([], "x"), "");
+  assert.equal(pickVariant(null, "x"), "");
 });
