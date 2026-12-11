@@ -42,6 +42,22 @@ async function startProbe(port, healthy) {
   return server;
 }
 
+/** 起一个「进程活着但调度停摆」的端点：200 + ok:false。 */
+async function startDegraded(port, scheduler) {
+  return startHealthBody(port, { ok: false, scheduler });
+}
+
+/** 起一个返回指定健康体的端点，用来构造服务器真会产生的各种组合。 */
+async function startHealthBody(port, body) {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  });
+  server.listen(port, "127.0.0.1");
+  await once(server, "listening");
+  return server;
+}
+
 /** 跑一次 watchdog，返回 stdout/stderr 与退出码。 */
 function runWatchdog(env) {
   return new Promise((resolve) => {
@@ -114,8 +130,94 @@ test("a dead service alerts, naming it", async () => {
   }
 });
 
-test("a stale backup alerts even when everything else is fine", async () => {
-  const a = await startProbe(18805, true);
+test("a process that answers but stopped scheduling alerts with the reason", async () => {
+  // 这是最容易被漏掉的一类故障：端口开着、每个请求都 200，只有提醒不再触发。
+  // 只说 ok=false，读信的人无从下手；必须点名是调度停摆、停了多久。
+  const a = await startDegraded(18830, {
+    enabled: true,
+    ok: false,
+    last_tick_age_ms: 12 * 60_000,
+    ticks: 3,
+  });
+  const b = await startProbe(18831, true);
+  await freshBackup();
+  try {
+    const r = await runWatchdog({
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18830/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18831/health",
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /Charm 异常：charm-server/);
+    assert.match(r.out, /提醒调度停摆/);
+    assert.match(r.out, /720 秒/);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("a scheduler that never completed a tick is reported as such", async () => {
+  const a = await startDegraded(18832, { enabled: true, ok: false, last_tick_age_ms: null, ticks: 0 });
+  const b = await startProbe(18833, true);
+  await freshBackup();
+  try {
+    const r = await runWatchdog({
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18832/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18833/health",
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /从未完成一轮/);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("a deliberately disabled scheduler is not a fault", async () => {
+  // CHARM_SCHEDULER=0 是合法配置（托管形态就是这样）。真实服务器在这种情况下
+  // schedulerHealth() 返回 ok:true，所以健康接口是 200 + ok:true；这里照实构造，
+  // 断言 watchdog 保持安静。把它报成故障，等于每次刻意关闭都发一封假告警，
+  // 而假告警会让人把整个通道静音。
+  const a = await startHealthBody(18834, { ok: true, scheduler: { enabled: false, ok: true, last_tick_age_ms: null } });
+  const b = await startProbe(18835, true);
+  await freshBackup();
+  try {
+    const r = await runWatchdog({
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18834/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18835/health",
+    });
+    assert.equal(r.code, 0, "调度刻意关闭时应当安静");
+    assert.equal(r.out.includes("[dry-run]"), false);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("alert still fires if the server forgets to fold the scheduler into ok", async () => {
+  // 防御性的一条：今天 /health 的 ok 已经包含了调度状态，但两者解耦过一次就可能
+  // 再解耦。watchdog 自己看 scheduler 字段，不依赖服务器把 ok 算对——因为「调度
+  // 停了」是影响最大的失效，而它在 200 里完全看不出来。
+  const a = await startHealthBody(18836, {
+    ok: true,
+    scheduler: { enabled: true, ok: false, last_tick_age_ms: 900_000 },
+  });
+  const b = await startProbe(18837, true);
+  await freshBackup();
+  try {
+    const r = await runWatchdog({
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18836/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18837/health",
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /提醒调度停摆/);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("a stale backup alerts even when everything else is fine", async () => {  const a = await startProbe(18805, true);
   const b = await startProbe(18806, true);
   // 独立目录：别的测试留下的新备份会让「最新一份」变新，这条就测不出来了。
   const staleDir = path.join(dir, "backups-stale");

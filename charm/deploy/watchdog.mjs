@@ -99,8 +99,20 @@ async function probe(url) {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
-    // 网关的 /health 带 ok 字段；网页的也带。两者都以它为准。
+    // Both endpoints carry `ok`. A 200 with ok:false is the interesting case:
+    // the process answers but is degraded, and "ok=false" alone would tell the
+    // reader nothing about what to fix.
     const body = await res.json().catch(() => null);
+    // Judge the scheduler on its own, not only through the top-level `ok`.
+    // The two are consistent today, but a future change that made `ok` mean
+    // "process up" again would silently reintroduce the blind spot: a stopped
+    // scheduler is the failure that matters most and is invisible from a 200.
+    if (body?.scheduler?.enabled && body.scheduler.ok === false) {
+      const age = body.scheduler.last_tick_age_ms;
+      const ageText =
+        typeof age === "number" ? `已 ${Math.round(age / 1000)} 秒没有完成一轮` : "从未完成一轮";
+      return { ok: false, detail: `提醒调度停摆（${ageText}）` };
+    }
     if (body && body.ok === false) return { ok: false, detail: "ok=false" };
     return { ok: true, detail: "" };
   } catch (e) {

@@ -18,6 +18,7 @@ import * as egress from "./egress.mjs";
 import { createTaint, mayUseWebTools, taintIfSuspicious } from "./taint.mjs";
 import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs";
 import { recordModelCall } from "./metrics.mjs";
+import { schedulerHealth } from "./scheduler-health.mjs";
 import { sendMail, sendConfig } from "./mail-send.mjs";
 import { appendMessage, recentMessages, trimHistory } from "./history.mjs";
 import { confirmationLine, matchApprovalIntent, scopeForIntent } from "./confirm.mjs";
@@ -102,13 +103,24 @@ export function wantsWebTools(text) {
 }
 
 export function healthPayload() {
+  // `ok` must mean "it works", not just "the process answers HTTP".
+  //
+  // The scheduler is why this machine exists: if its ticks stop, reminders stop,
+  // and the failure is invisible — the port is open and every request succeeds.
+  // A degraded scheduler therefore makes the whole health check fail, so the
+  // watchdog reports it instead of the user finding out by not being woken up.
+  //
+  // On the serverless deployment nothing ever records a tick, so the scheduler
+  // reports itself as disabled rather than broken.
+  const scheduler = schedulerHealth();
   return {
-    ok: true,
+    ok: scheduler.ok,
     model: MODEL,
     has_api_key: KEY_AVAILABLE,
     sample_mode: !KEY_AVAILABLE,
     storage: "database",
     search_tools: true,
+    scheduler,
   };
 }
 

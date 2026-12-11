@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { isApiPath, match } from "./src/routes.mjs";
 import { scanAndEnqueue } from "./lib/reminder-scan.mjs";
 import { startMetricsLogging } from "./lib/metrics.mjs";
+import { recordSchedulerStart, recordTick } from "./lib/scheduler-health.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -174,9 +175,13 @@ async function tick() {
     if (result.queued.length > 0) {
       log("reminders queued", result.queued.length, "for", result.users, "user(s)");
     }
+    // Recorded after the work, not before: the heartbeat has to answer "did a
+    // scan finish", and a tick that hangs inside its query never gets here.
+    recordTick();
   } catch (e) {
     // A failed tick must never take the server down; the next one retries.
     log("scan failed:", e.message);
+    recordTick({ error: e });
   } finally {
     scanning = false;
   }
@@ -188,6 +193,7 @@ function startScheduler() {
     log("scheduler disabled");
     return;
   }
+  recordSchedulerStart({ intervalMs: SCAN_INTERVAL_MS });
   schedulerTimer = setInterval(tick, SCAN_INTERVAL_MS);
   // Run once at boot so a restart catches up immediately instead of waiting a
   // full interval.

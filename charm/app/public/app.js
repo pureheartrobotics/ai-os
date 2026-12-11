@@ -165,6 +165,16 @@ async function refreshHealth() {
     const key = data.has_api_key
       ? "DeepSeek 已连接"
       : "样例模式（未绑定 DeepSeek Key）";
+    // The server is reachable either way; `ok:false` means it answers but is
+    // degraded — today that is a scheduler that stopped ticking, which means
+    // reminders are not being queued. Saying "连不上服务" there would send
+    // someone chasing a network problem that does not exist.
+    if (data.ok === false) {
+      const why = data.scheduler?.enabled === false ? "提醒调度已关闭" : "提醒调度停摆";
+      healthLine.textContent = `服务在线，但${why}`;
+      healthLine.className = "health bad";
+      return;
+    }
     healthLine.textContent = `服务正常 · ${data.model} · ${key}`;
     healthLine.className = data.has_api_key ? "health ok" : "health bad";
   } catch (err) {

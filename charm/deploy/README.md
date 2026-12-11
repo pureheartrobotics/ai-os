@@ -167,10 +167,18 @@ dropdb charm_restore_check
 
 | 检查 | 判定 |
 | --- | --- |
-| `charm-server` | `/health` 返回 200 且 `ok !== false` |
-| `voice-gateway` | 同上（127.0.0.1:8790） |
+| `charm-server` | `/health` 返回 200，且 `ok !== false` **且调度器在推进** |
+| `voice-gateway` | `/health` 返回 200 且 `ok !== false`（127.0.0.1:8790） |
 | 磁盘 | 根分区剩余 ≥ 20%（`CHARM_MIN_FREE_DISK_PCT`） |
 | 备份 | 最新 dump 不超过 48 小时（`CHARM_MAX_BACKUP_AGE_H`） |
+
+第一条比「端口开着」严格，因为提醒是这台机器存在的主要理由。一个卡住的调度器
+（await 永不返回、连接池耗尽）照样能让 `/health` 回 200，而提醒已经停了——用户那边
+只是「今天没叫我」，听起来像运气，不像故障。
+
+服务端为此维护一个心跳：每次 tick **完成后**才记录时间。超过三个扫描间隔没有完成的
+tick，`/health` 就返回 `ok:false`，并在 `scheduler` 字段里说明停了多久。刻意关掉调度
+（`CHARM_SCHEDULER=0`）不算故障，会报成 `enabled:false`。
 
 **只在状态变化时发信**，持续故障每 6 小时重提一次，故障项集合变化时也立即重发——
 否则「网关坏了」的告警会把随后「磁盘写满」的那封吃掉。发信复用已有 SMTP 凭据。
