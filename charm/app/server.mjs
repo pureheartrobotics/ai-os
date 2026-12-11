@@ -24,6 +24,7 @@ import { isApiPath, match } from "./src/routes.mjs";
 import { scanAndEnqueue } from "./lib/reminder-scan.mjs";
 import { startMetricsLogging } from "./lib/metrics.mjs";
 import { recordSchedulerStart, recordTick } from "./lib/scheduler-health.mjs";
+import { checkSelfWatch } from "./lib/self-watch.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -184,6 +185,17 @@ async function tick() {
     recordTick({ error: e });
   } finally {
     scanning = false;
+  }
+
+  // 看守看守者。watchdog 读这个服务，服务读它的状态文件；两边都失效才会没人知道。
+  //
+  // 放在扫描之后、并且自己吞掉异常：数据库挂掉时扫描必然失败，而这正是最需要
+  // 确认「还有没有人在看」的时刻。不能因为扫描失败就连这一项也跳过。
+  try {
+    const result = await checkSelfWatch();
+    if (result.alerted) log("self-watch:", result.reason);
+  } catch (e) {
+    log("self-watch failed:", e.message);
   }
 }
 

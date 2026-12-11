@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, rm, mkdir, writeFile, utimes } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, utimes, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -256,6 +256,29 @@ test("the gateway is not judged by a scheduler field it never claimed", async ()
       CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18841/health",
     });
     assert.equal(r.code, 0, "网关没有调度器，不该因此告警");
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("every run records lastRunAt, even when everything is healthy", async () => {
+  // 这是「看守看守者」唯一的信号：charm-server 读这个时间，发现太久没动就自己发信。
+  // 只在出故障时才写的话，一切正常时时间戳永远不动，服务会误判 watchdog 已经停了。
+  const a = await startProbe(18842, true);
+  const b = await startProbe(18843, true);
+  await freshBackup();
+  const shared = path.join(dir, "state-lastrun.json");
+  try {
+    const r = await runWatchdog({
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18842/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18843/health",
+      CHARM_WATCHDOG_STATE: shared,
+    });
+    assert.equal(r.code, 0);
+    const state = JSON.parse(await readFile(shared, "utf8"));
+    assert.equal(typeof state.lastRunAt, "number", "健康的一轮也要留下运行时间");
+    assert.ok(Date.now() - state.lastRunAt < 60_000, "时间必须是刚才");
   } finally {
     a.close();
     b.close();

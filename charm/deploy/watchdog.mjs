@@ -161,7 +161,9 @@ function loadState() {
 
 function saveState(state) {
   try {
-    writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+    // 每一轮都记下运行时间，包括出错的那些。这是「看守看守者」唯一的信号：
+    // 服务端读这个时间，发现它太久没动就自己发信。
+    writeFileSync(STATE_FILE, JSON.stringify({ ...state, lastRunAt: Date.now() }, null, 2));
   } catch {
     // 状态写不进去只会导致重复告警，不该让检查本身失败。
   }

@@ -19,6 +19,7 @@ import { createTaint, mayUseWebTools, taintIfSuspicious } from "./taint.mjs";
 import { findGrant, grant, isValidScope, listGrants, revoke } from "./grants.mjs";
 import { recordModelCall } from "./metrics.mjs";
 import { schedulerHealth } from "./scheduler-health.mjs";
+import { watchdogHealth } from "./watchdog-health.mjs";
 import { sendMail, sendConfig } from "./mail-send.mjs";
 import { appendMessage, recentMessages, trimHistory } from "./history.mjs";
 import { confirmationLine, matchApprovalIntent, scopeForIntent } from "./confirm.mjs";
@@ -113,6 +114,13 @@ export function healthPayload() {
   // On the serverless deployment nothing ever records a tick, so the scheduler
   // reports itself as disabled rather than broken.
   const scheduler = schedulerHealth();
+  // 看守看守者：watchdog 停了也是一种故障，而且它自己说不出话。这里只做展示，
+  // 判定由 self-watch 负责发信。
+  //
+  // 刻意不并进 `ok`：watchdog 恢复后的第一次探测会发现自己的状态文件已经过期，
+  // 如果这算进 `ok`，它就会把「charm-server 异常」报出来——把一份关于自己的
+  // 诊断记在别人头上。
+  const watchdog = watchdogHealth();
   return {
     ok: scheduler.ok,
     model: MODEL,
@@ -121,6 +129,7 @@ export function healthPayload() {
     storage: "database",
     search_tools: true,
     scheduler,
+    watchdog,
   };
 }
 
