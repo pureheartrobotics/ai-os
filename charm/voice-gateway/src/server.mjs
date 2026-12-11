@@ -4,6 +4,7 @@ import { EnergyVad } from "./vad.mjs";
 import { createEchoCanceller } from "./aec.mjs";
 import {
   AudioPacer,
+  approvalPrompt,
   clarificationLine,
   completionReply,
   confirmationLine,
@@ -214,9 +215,9 @@ async function handleTurn(ws, session, userKey, transcript) {
           ]);
         } else if ((queued?.pending_approvals || []).length) {
           log("queued approval", actions[0].summary);
-          await speakChunks(ws, session, [
-            `这条要你确认一下：${actions[0].summary}。说「确认」我就记下。`,
-          ]);
+          // 用 spokenAction 而不是 summary：后者是给审批列表看的，
+          // `提醒：开会 (明天早上八点  )` 念出来像机器。
+          await speakChunks(ws, session, [approvalPrompt(actions)]);
         }
       } catch (e) {
         log("actions", e.message);

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   AudioPacer,
+  approvalPrompt,
   completionReply,
   confirmationLine,
   followUpPrompt,
@@ -12,6 +13,7 @@ import {
   rememberedLine,
   rememberSpoken,
   scopeForIntent,
+  spokenAction,
 } from "../src/speech.mjs";
 
 test("pacer holds the speaking window for the audio length plus tail", async () => {
@@ -173,4 +175,70 @@ test("rememberSpoken expires stale sentences", () => {
     list.map((i) => i.text),
     ["刚刚"]
   );
+});
+
+test("待确认的动作说成人话，不是审批列表的格式", () => {
+  // summary 是给审批列表看的：`提醒：开会 (明天早上八点)`。念出来像机器——
+  // 真机实测用户听到的是「这条要你确认一下：提醒：开会 左括号明天早上八点右括号」。
+  const action = {
+    name: "reminders_add",
+    payload: { text: "开会", when: "明天早上八点" },
+    summary: "提醒：开会 (明天早上八点)",
+  };
+  const spoken = spokenAction(action);
+  assert.equal(spoken, "提醒你「开会」，明天早上八点");
+  assert.ok(!spoken.includes("："), `不该念出冒号：${spoken}`);
+  assert.ok(!spoken.includes("("), `不该念出括号：${spoken}`);
+});
+
+test("各类动作都有自然的口语说法", () => {
+  assert.equal(
+    spokenAction({ name: "notes_write", payload: { title: "买菜" }, summary: "写笔记：买菜" }),
+    "记一条笔记：买菜"
+  );
+  assert.equal(
+    spokenAction({ name: "memory_append", payload: { line: "喜欢绿色" }, summary: "" }),
+    "记住：喜欢绿色"
+  );
+  assert.equal(
+    spokenAction({
+      name: "calendar_add",
+      payload: { summary: "产品评审", when: "下午三点" },
+      summary: "",
+    }),
+    "加到日程：产品评审，下午三点"
+  );
+  assert.equal(
+    spokenAction({ name: "reminder_schedule", payload: { match: "买菜", when: "周六上午" }, summary: "" }),
+    "把「买菜」定在周六上午"
+  );
+});
+
+test("确认句只由系统说一次，并且给出明确的两个选项", () => {
+  // 原来提示词让模型问「要现在记下来吗」，网关又补一句「说确认我就记下」——
+  // 同一件事问了两遍。现在确认只由 approvalPrompt 说。
+  const line = approvalPrompt([
+    { name: "reminders_add", payload: { text: "开会", when: "明天早上八点" }, summary: "" },
+  ]);
+  assert.match(line, /提醒你「开会」/);
+  assert.match(line, /说「确认」我就记下/);
+  assert.match(line, /说「取消」就算了/);
+  // 一句话里不该出现两次提问。
+  assert.equal((line.match(/说「确认」/g) || []).length, 1);
+});
+
+test("多件事一次确认，说明一共几件", () => {
+  const line = approvalPrompt([
+    { name: "reminders_add", payload: { text: "开会", when: "明天早上八点" }, summary: "" },
+    { name: "notes_write", payload: { title: "买菜" }, summary: "" },
+  ]);
+  assert.match(line, /一共 2 件/);
+  assert.match(line, /说「确认」/);
+});
+
+test("没有动作时不说话", () => {
+  // 空数组时返回空串，调用方就不会白发一段语音。
+  assert.equal(approvalPrompt([]), "");
+  assert.equal(approvalPrompt(null), "");
+  assert.equal(spokenAction(null), "");
 });
