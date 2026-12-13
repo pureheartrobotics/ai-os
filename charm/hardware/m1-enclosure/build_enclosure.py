@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Charm M1 Rev 1.2 — Parametric 3D Printable Enclosure + Full Boolean Clash Audit
+Charm M1 Rev 1.3 — Parametric 3D Printable Enclosure + Full Boolean Clash Audit
 ===============================================================================
-Coordinate system matches PCB1 (EasyEDA Pro Rev 1.2):
+Coordinate system matches PCB1 (EasyEDA Pro Rev 1.3):
   X: [0, 50.04] mm   (Left -> Right, center = 25.02)
   Y: [-50.04, 0] mm  (Bottom -> Top, center = -25.02)
   Z: PCB bottom = 0.00 mm, PCB top = +1.60 mm
@@ -34,7 +34,7 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 PREV_DIR.mkdir(parents=True, exist_ok=True)
 
 # ---------------------------------------------------------------------------
-# 1. Exact Rev 1.2 PCB & Component Coordinates (sourced directly from CPL.csv)
+# 1. Exact Rev 1.3 PCB & Component Coordinates (sourced directly from CPL.csv)
 # ---------------------------------------------------------------------------
 PCB_W = 50.04
 PCB_H = 50.04
@@ -52,13 +52,13 @@ M2_HOLES = [
 
 # Exact component centers on PCB top (+Z = PCB_T = 1.60)
 J1_USBC = (25.908, -45.212)   # TYPE-C-31-M-12 (front shell at Y=-50.30, height 3.2mm)
-J2_BAT  = (5.461,  -38.989)   # B2B-PH-SM4-TB vertical JST-PH 2P (mated H ~8.2mm)
-J3_SPK  = (45.593, -39.243)   # 533980271 vertical Molex 1.25mm 2P (mated H ~5.5mm)
-J4_LCD  = (25.019, -30.988)   # PZ254-1-07-W-8.5 90° bent 7P header (H 3.0mm)
+J2_BAT  = (5.461,  -38.989)   # B2B-PH-SM4-TB vertical JST-PH 2P (mated H 8.6mm + 1.6mm wire bend = 10.2mm)
+J3_SPK  = (45.593, -39.243)   # 533980271 vertical Molex 1.25mm 2P (mated H ~6.0mm + wire = 7.2mm)
+J4_LCD  = (25.019, -32.766)   # 1.25-7P LT vertical SMD MX1.25 7P (body 13.9x4.0x4.7mm, mated+wire H 6.8mm)
 SW1_TLK = (47.879, -24.384)   # K2-1114SA-A4SW-06 side-press TALK switch (actuator at X=50.47, Zc=3.35)
 SW4_PWR = (3.175,  -21.717)   # K3-1296S-E1 slide power switch (slider at X=-0.22, Zc=2.35)
-LED1_XY = (9.017,  -4.953)    # WS2812C-2020 status LED (outside screen!)
-MK1_XY  = (45.974, -9.017)    # LMA3729T381-OY1S top-port MEMS mic (H=1.0mm, acoustic port on top)
+LED1_XY = (9.017,  -4.953)    # WS2812C-2020-V6 status LED (outside screen!)
+MK1_XY  = (45.974, -9.017)    # LMA3729T381-OAC03 top-port MEMS mic (H=1.1mm, acoustic port on top)
 C22_XY  = (36.957, -45.466)   # 220uF/10V electrolytic cap (Ø6.3, H=5.4mm)
 U1_XY   = (25.019, -16.256)   # ESP32-S3-WROOM-1-N16R8 (18.0 x 25.5 x 3.1mm, antenna at Y in [-7.5, 0])
 
@@ -96,11 +96,11 @@ Z_PCB_TOP    = PCB_T                      # +1.60 mm
 Z_SEAM       = Z_PCB_TOP                  # Front/Back parting line at PCB top face (+1.60 mm)
 
 # Front cavity:
-#   PCB top (+1.60) -> max tall comp C22 = +7.00, J2 mated = +9.60 -> inner ceiling = +10.80 (+1.20mm over J2!)
-#   Screen back = +7.45 (+0.45mm clear above C22=7.00, +2.75mm clear above U1/J4=4.70!)
-Z_FRONT_IN   = 10.80                      # inner front ceiling (9.20mm above PCB top!)
-Z_FRONT_OUT  = Z_FRONT_IN + 2.00          # +12.80 mm outer front face
-Z_LCD_BACK   = Z_FRONT_IN - LCD_T - 0.15  # +7.45 mm (0.15mm foam tape cushion)
+#   PCB top (+1.60) -> J2 mated+wire = +11.80 -> inner ceiling = +12.30 (+0.50mm clear above J2 wire bend!)
+#   Screen back = +8.95 (+0.55mm clear above J4 MX1.25 7P mated+wire=8.40, +1.95mm clear above C22=7.00!)
+Z_FRONT_IN   = 12.30                      # inner front ceiling (10.70mm above PCB top!)
+Z_FRONT_OUT  = Z_FRONT_IN + 2.00          # +14.30 mm outer front face
+Z_LCD_BACK   = Z_FRONT_IN - LCD_T - 0.15  # +8.95 mm (0.15mm foam tape cushion)
 
 # Back cavity:
 #   PCB bottom (0.00) -> 0.4mm kapton/foam pad -> Battery Z=[-6.40, -0.40]
@@ -157,9 +157,9 @@ def build_internals():
         .center(C22_XY[0], C22_XY[1]).circle(3.3).extrude(5.4)
     )
     parts["J1_USBC"] = box_xyz(J1_USBC[0] - 4.5, J1_USBC[0] + 4.5, -50.30, -42.50, Z_PCB_TOP, Z_PCB_TOP + 3.2)
-    parts["J2_BatConn_Mated"] = box_xyz(J2_BAT[0] - 4.0, J2_BAT[0] + 4.0, J2_BAT[1] - 2.9, J2_BAT[1] + 2.9, Z_PCB_TOP, Z_PCB_TOP + 8.0)
-    parts["J3_SpkConn_Mated"] = box_xyz(J3_SPK[0] - 2.5, J3_SPK[0] + 2.5, J3_SPK[1] - 3.8, J3_SPK[1] + 3.8, Z_PCB_TOP, Z_PCB_TOP + 5.5)
-    parts["J4_LCD_Header"] = box_xyz(J4_LCD[0] - 9.1, J4_LCD[0] + 9.1, J4_LCD[1] - 10.4, J4_LCD[1] + 1.4, Z_PCB_TOP, Z_PCB_TOP + 3.0)
+    parts["J2_BatConn_Mated"] = box_xyz(J2_BAT[0] - 4.0, J2_BAT[0] + 4.0, J2_BAT[1] - 2.9, J2_BAT[1] + 2.9, Z_PCB_TOP, Z_PCB_TOP + 10.2)
+    parts["J3_SpkConn_Mated"] = box_xyz(J3_SPK[0] - 2.5, J3_SPK[0] + 2.5, J3_SPK[1] - 3.8, J3_SPK[1] + 3.8, Z_PCB_TOP, Z_PCB_TOP + 7.2)
+    parts["J4_LCD_Header"] = box_xyz(J4_LCD[0] - 7.0, J4_LCD[0] + 7.0, J4_LCD[1] - 2.3, J4_LCD[1] + 2.3, Z_PCB_TOP, Z_PCB_TOP + 6.8)
     parts["SW1_Talk_Switch"] = box_xyz(SW1_TLK[0] - 2.0, 50.47, SW1_TLK[1] - 2.4, SW1_TLK[1] + 2.4, Z_PCB_TOP, Z_PCB_TOP + 3.5)
     parts["SW4_Power_Switch"] = box_xyz(-0.30, SW4_PWR[0] + 1.5, SW4_PWR[1] - 3.5, SW4_PWR[1] + 3.5, Z_PCB_TOP, Z_PCB_TOP + 1.6)
     parts["MK1_Mic"] = box_xyz(MK1_XY[0] - 1.5, MK1_XY[0] + 1.5, MK1_XY[1] - 1.9, MK1_XY[1] + 1.9, Z_PCB_TOP, Z_PCB_TOP + 1.0)
@@ -310,6 +310,14 @@ def build_front_shell():
     )
     shell = shell.cut(talk_cut)
 
+    # 5d. Internal recessed wire pass-through channels (0.9mm deep into left/right inner wall next to J2/J3)
+    #     Combined with PCB_GAP=0.70mm gives 1.60mm radial routing space for Ø1.2mm battery & speaker leads!
+    x_in_l = PCB_CX - IN_W / 2.0
+    x_in_r = PCB_CX + IN_W / 2.0
+    wire_ch_l_f = box_xyz(x_in_l - 0.90, x_in_l + 0.20, J2_BAT[1] - 2.8, J2_BAT[1] + 2.8, Z_SEAM - 0.1, Z_SEAM + 4.0)
+    wire_ch_r_f = box_xyz(x_in_r - 0.20, x_in_r + 0.90, J3_SPK[1] - 2.8, J3_SPK[1] + 2.8, Z_SEAM - 0.1, Z_SEAM + 4.0)
+    shell = shell.cut(wire_ch_l_f).cut(wire_ch_r_f)
+
     return shell
 
 # ---------------------------------------------------------------------------
@@ -393,6 +401,14 @@ def build_back_shell():
         .extrude(6.0, both=True)
     )
     shell = shell.cut(usbc_relief).cut(pwr_relief).cut(talk_relief)
+
+    # 6. Lower half of internal recessed wire pass-through channels (0.9mm deep into left/right inner wall)
+    #    Routes 603450 battery & 2030 speaker wires cleanly past PCB edge up to J2/J3 with 1.60mm total clearance!
+    x_in_l = PCB_CX - IN_W / 2.0
+    x_in_r = PCB_CX + IN_W / 2.0
+    wire_ch_l_b = box_xyz(x_in_l - 0.90, x_in_l + 0.20, J2_BAT[1] - 2.8, J2_BAT[1] + 2.8, -5.0, Z_SEAM + 0.1)
+    wire_ch_r_b = box_xyz(x_in_r - 0.20, x_in_r + 0.90, J3_SPK[1] - 2.8, J3_SPK[1] + 2.8, -5.0, Z_SEAM + 0.1)
+    shell = shell.cut(wire_ch_l_b).cut(wire_ch_r_b)
 
     return shell
 
@@ -582,22 +598,22 @@ def render_previews(front, back, btn, internals):
     # Internals projected on Y-Z
     draw_rect(ax4, -50.04, 0.0, Z_PCB_BOT, Z_PCB_TOP, "#22c55e", "PCB 1.6mm (50×50)")
     draw_rect(ax4, -25.5, 0.0, Z_PCB_TOP, Z_PCB_TOP + 3.1, "#94a3b8", "ESP32-S3 (3.1)")
-    draw_rect(ax4, -41.4, -29.6, Z_PCB_TOP, Z_PCB_TOP + 3.0, "#facc15", "J4 90° (3.0)")
+    draw_rect(ax4, J4_LCD[1] - 2.3, J4_LCD[1] + 2.3, Z_PCB_TOP, Z_PCB_TOP + 6.8, "#facc15", "J4\nMX1.25")
     draw_rect(ax4, -50.3, -42.5, Z_PCB_TOP, Z_PCB_TOP + 3.2, "#cbd5e1", "USB-C")
     draw_rect(ax4, -44.61, -5.39, Z_LCD_BACK, Z_LCD_BACK + LCD_T, "#38bdf8", "ST7789 1.3\" Screen (39.2×3.2)")
     draw_rect(ax4, -41.4, -7.4, Z_BAT_BOT, Z_BAT_TOP, "#fde047", "603450 LiPo 1000mAh (34×6.0)")
     draw_rect(ax4, -39.5, -19.5, Z_SPK_BOT, Z_SPK_TOP, "#94a3b8", "2030 Speaker (20×5.0)")
     # Projected tall side parts (dashed)
-    ax4.add_patch(plt.Rectangle((J2_BAT[1]-2.9, Z_PCB_TOP), 5.8, 8.0, facecolor="none", edgecolor="#dc2626", lw=1.3, ls="--"))
-    ax4.text(J2_BAT[1], Z_PCB_TOP + 6.4, "J2(8.0)\n(off-center)", ha="center", va="center", fontsize=6.5, color="#dc2626")
+    ax4.add_patch(plt.Rectangle((J2_BAT[1]-2.9, Z_PCB_TOP), 5.8, 10.2, facecolor="none", edgecolor="#dc2626", lw=1.3, ls="--"))
+    ax4.text(J2_BAT[1], Z_PCB_TOP + 8.6, "J2+wire\n(10.2)", ha="center", va="center", fontsize=6.5, color="#dc2626")
     ax4.add_patch(plt.Rectangle((C22_XY[1]-3.3, Z_PCB_TOP), 6.6, 5.4, facecolor="none", edgecolor="#2563eb", lw=1.3, ls="--"))
     ax4.text(C22_XY[1], Z_PCB_TOP + 4.2, "C22(5.4)", ha="center", va="center", fontsize=6.5, color="#2563eb")
 
     ax4.axhline(Z_SEAM, color="#ef4444", ls=":", lw=1.0)
     ax4.text(-52.2, Z_SEAM + 0.3, "Seam Z=+1.6", fontsize=6.5, color="#ef4444")
-    ax4.set_xlim(-55, 5); ax4.set_ylim(-16, 14)
+    ax4.set_xlim(-55, 5); ax4.set_ylim(-16, 16)
     ax4.set_xlabel("Y: Bottom (-50 USB-C)  --->  Top (0 Wi-Fi Antenna) [mm]", fontsize=9)
-    ax4.set_ylabel("Z: Back (-14)  --->  Front (+12.2) [mm]", fontsize=9)
+    ax4.set_ylabel("Z: Back (-14)  --->  Front (+14.3) [mm]", fontsize=9)
     ax4.set_title("4. Y-Z Center Cross-Section Stackup (0.00 mm³ Clashes)", fontsize=11, fontweight="bold")
     ax4.grid(True, ls="--", alpha=0.4)
 
@@ -608,7 +624,7 @@ def render_previews(front, back, btn, internals):
     print(f"Saved preview: {out_png}")
 
 def main():
-    print(f"Building Charm M1 Rev 1.2 Enclosure ({OUT_W:.2f} x {OUT_H:.2f} x {TOTAL_THICKNESS:.2f} mm)...")
+    print(f"Building Charm M1 Rev 1.3 Enclosure ({OUT_W:.2f} x {OUT_H:.2f} x {TOTAL_THICKNESS:.2f} mm)...")
     internals = build_internals()
     front = build_front_shell()
     back  = build_back_shell()
