@@ -34,6 +34,7 @@ static Preferences g_prefs;
 static String g_wifiSsid;
 static String g_wifiPass;
 static String g_deviceToken;
+static String g_wsHost;
 static String g_wsPath;
 static int g_volume = 75;
 
@@ -47,6 +48,7 @@ static void loadConfig() {
   g_wifiSsid = g_prefs.getString("ssid", WIFI_SSID);
   g_wifiPass = g_prefs.getString("pass", WIFI_PASS);
   g_deviceToken = g_prefs.getString("token", DEVICE_TOKEN);
+  g_wsHost = g_prefs.getString("host", CHARM_HOST);
   g_wsPath = g_prefs.getString("path", CHARM_PATH);
   g_volume = g_prefs.getInt("vol", 75);
 }
@@ -289,8 +291,8 @@ static void sendListen(const char* state) {
 
 static bool wsConnect() {
   if (!isConfigured()) return false;
-  Serial.printf("[net] 连接 %s:%d%s\n", CHARM_HOST, CHARM_PORT, g_wsPath.c_str());
-  if (!g_ws.connect(CHARM_HOST, CHARM_PORT, g_wsPath.c_str(), CHARM_SERVER_CERT,
+  Serial.printf("[net] 连接 %s:%d%s\n", g_wsHost.c_str(), CHARM_PORT, g_wsPath.c_str());
+  if (!g_ws.connect(g_wsHost.c_str(), CHARM_PORT, g_wsPath.c_str(), CHARM_SERVER_CERT,
                     g_deviceToken.c_str(), DEVICE_ID)) {
     Serial.printf("[net] 失败: %s\n", g_ws.lastError());
     return false;
@@ -379,7 +381,7 @@ static void printStatus() {
   Serial.println("=== Charm M1 Status ===");
   Serial.printf("  wifi:    %s (%s)\n", g_wifiSsid.c_str(),
                 WiFi.status() == WL_CONNECTED ? "connected" : "disconnected");
-  Serial.printf("  ws:      %s:%d%s (%s)\n", CHARM_HOST, CHARM_PORT, g_wsPath.c_str(),
+  Serial.printf("  ws:      %s:%d%s (%s)\n", g_wsHost.c_str(), CHARM_PORT, g_wsPath.c_str(),
                 g_ws.connected() ? "connected" : "disconnected");
   Serial.printf("  token:   %s (len=%u)\n",
                 g_deviceToken.length() >= 20 ? "configured" : "missing",
@@ -430,6 +432,15 @@ static void handleSerialLine(String line) {
     if (wsConnect()) drawState(ST_IDLE);
     return;
   }
+  if (line.startsWith("host ")) {
+    g_wsHost = line.substring(5);
+    g_wsHost.trim();
+    g_prefs.putString("host", g_wsHost);
+    Serial.printf("[setup] 已保存域名: %s\n", g_wsHost.c_str());
+    g_ws.close();
+    if (wsConnect()) drawState(ST_IDLE);
+    return;
+  }
   if (line.startsWith("path ")) {
     g_wsPath = line.substring(5);
     g_wsPath.trim();
@@ -450,7 +461,7 @@ static void handleSerialLine(String line) {
     return;
   }
 
-  Serial.println("支持命令: status | wifi <ssid> <pass> | token <tok> | path </xiaozhi/v1/> | vol <0-100> | reboot");
+  Serial.println("支持命令: status | wifi <ssid> <pass> | token <tok> | host <domain> | path </xiaozhi/v1/> | vol <0-100> | reboot");
 }
 
 static void pollSerial() {

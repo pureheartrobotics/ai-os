@@ -4,24 +4,22 @@ ESP32-S3-N16R8 口袋挂件：按住侧键说话，云端回答，ES8311 + NS415
 
 硬件 BOM、引脚分配与 PCB/声学打样要求统一见 [`charm/docs/m1-bom.md`](../../docs/m1-bom.md)。
 
-## 为什么用 IP + 自签证书
+## 联网与 TLS（正式域名 + Let's Encrypt 公共根证书）
 
 ```
-设备 → wss://120.24.93.213/xiaozhi/v1/   （不经过域名）
+设备 → wss://charm.phznj.cn/xiaozhi/v1/
 ```
 
-大陆地域的 80/443 绑域名需要 ICP 备案，未备案时阿里云在网络层拦掉带域名的请求（返回 `Non-compliance ICP Filing`）。但**备案拦的是域名，不是 IP**；TLS 校验的是证书，不是域名。所以把服务器自签证书嵌进 `server_cert.h` 当受信任根，设备就能直连 IP。
-
-备案通过切换 Let's Encrypt 后，可改成域名并去掉自签根证书。
+域名 `charm.phznj.cn` 已完成 ICP 备案并启用 Let's Encrypt 正式证书。固件内嵌官方 **ISRG Root X1 + ISRG Root X2** 公共根证书（`server_cert.h`，有效期至 2035 / 2040 年），服务器每 90 天自动续期证书或未来迁移 IP 均无需重烧固件。
 
 ## 文件
 
 | 文件 | 作用 |
 | --- | --- |
-| `config.h` | 与 `docs/m1-bom.md` 一一对应的全部引脚、音频与服务器默认配置 |
+| `config.h` | 与 `docs/m1-bom.md` 一一对应的全部引脚、音频与服务器默认配置（默认 `charm.phznj.cn`） |
 | `es8311.h` | 零外部依赖的 ES8311 I2C 驱动（16 kHz / 16-bit 全双工 I2S 从模式） |
-| `ws.h` | 最小 WebSocket + TLS 客户端（钉住自签 CA 证书） |
-| `server_cert.h` | 服务器证书（生成：`ssh ailc 'cat /etc/nginx/ssl/charm.crt'`） |
+| `ws.h` | 最小 WebSocket + TLS 客户端（使用 `server_cert.h` 校验 Let's Encrypt 证书链） |
+| `server_cert.h` | Let's Encrypt 官方根证书包（`ISRG Root X1` + `ISRG Root X2`） |
 | `m1.ino` | 主循环：按键防抖、全双工 I2S + Opus、NS4150B 防爆音控制、电量采集、图形屏、NVS 串口配网 |
 | `build.sh` | 编译 / 烧录脚本（通过编译标志传 TFT_eSPI 引脚，不改本机库文件） |
 
@@ -47,6 +45,7 @@ token <网页「设置 › 配对新设备」生成的设备令牌>
 
 其他串口命令：
 
+- `host <域名>`：切换服务器域名（默认 `charm.phznj.cn`）
 - `path /xiaozhi/<租户id>/v1/`：切换到其他租户的语音网关（默认 `/xiaozhi/v1/` 为默认租户）
 - `vol <0-100>`：实时调节 ES8311 音量并保存（默认 75）
 - `status`：查看 Wi-Fi、WS、ES8311、电池电压/百分比与充电状态

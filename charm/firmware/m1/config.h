@@ -6,9 +6,9 @@
 #pragma once
 
 // ---------- 服务器默认值（均可通过 USB 串口命令写入 NVS 覆盖，免重烧） ----------
-// 直连 IP 而不是域名：大陆地域 80/443 绑域名需要 ICP 备案，未备案时阿里云在网络层
-// 拦掉带域名的请求；IP 不受此限制，TLS 校验靠嵌入的自签证书（server_cert.h）完成。
-#define CHARM_HOST "120.24.93.213"
+// 域名已完成 ICP 备案并启用 Let's Encrypt 正式证书，设备通过嵌入式 ISRG Root X1/X2
+// 公共根证书校验 TLS（有效期至 2035/2040，证书自动续期或服务器换 IP 均无需重烧固件）。
+#define CHARM_HOST "charm.phznj.cn"
 #define CHARM_PORT 443
 #define CHARM_PATH "/xiaozhi/v1/"
 
