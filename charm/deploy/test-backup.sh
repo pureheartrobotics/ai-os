@@ -183,6 +183,24 @@ fi
 unset BACKUP_DATABASE_URL
 cleanup
 
+# 7. Multi-tenant discovery backs up every unique database in CHARM_TENANT_DIR.
+setup
+stub_ok
+unset DATABASE_URL
+unset BACKUP_DATABASE_URL
+TDIR="$WORK/tenants"
+mkdir -p "$TDIR"
+printf 'DATABASE_URL=postgresql://stub/charm\n' >"$TDIR/default.env"
+printf 'DATABASE_URL=postgresql://stub/charm_alice\n' >"$TDIR/alice.env"
+if CHARM_TENANT_DIR="$TDIR" "$SCRIPT" "$DEST" >/dev/null 2>&1; then
+	count=$(find "$DEST" -name 'charm-*.dump' -type f | wc -l | tr -d ' ')
+	[[ "$count" == "2" ]] && pass "backs up all tenant databases from CHARM_TENANT_DIR" || fail "expected 2 tenant dumps, found $count"
+	find "$DEST" -name 'charm-charm_alice-*.dump' | grep -q . && pass "names non-default tenant dump by dbname" || fail "missing charm_alice dump"
+else
+	fail "script failed on multi-tenant CHARM_TENANT_DIR"
+fi
+cleanup
+
 echo
 if [[ "$FAILURES" -eq 0 ]]; then
 	echo "结果：通过"

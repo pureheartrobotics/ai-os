@@ -682,7 +682,9 @@ function writeString(view, offset, str) {
 }
 
 async function startRecording() {
-  if (state.recording || state.busy) return;
+  if (state.recording || state.recordingPending || state.busy) return;
+  state.recordingPending = true;
+  state.recordingCancelled = false;
   // Barge-in: talking over D老师 stops the current playback.
   state.abortSpeech = true;
   try {
@@ -699,11 +701,24 @@ async function startRecording() {
       },
     });
   } catch (err) {
+    state.recordingPending = false;
     replyEl.textContent = "无法开麦，请用打字，或允许麦克风权限。";
     return;
   }
 
-  state.audioContext = new AudioContext();
+  // 用户在麦克风授权弹窗或极短点按期间已松手：立刻释放音轨，避免卡死在录音态。
+  if (state.recordingCancelled) {
+    state.recordingPending = false;
+    state.mediaStream.getTracks().forEach((t) => t.stop());
+    state.mediaStream = null;
+    return;
+  }
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  state.audioContext = new AudioCtx();
+  if (state.audioContext.state === "suspended") {
+    await state.audioContext.resume().catch(() => {});
+  }
   state.sampleRate = state.audioContext.sampleRate;
   const source = state.audioContext.createMediaStreamSource(state.mediaStream);
   const processor = state.audioContext.createScriptProcessor(4096, 1, 1);
@@ -718,6 +733,7 @@ async function startRecording() {
   processor.connect(mute);
   mute.connect(state.audioContext.destination);
   state.processor = processor;
+  state.recordingPending = false;
   state.recording = true;
   holdBtn.setAttribute("aria-pressed", "true");
   holdBtn.querySelector(".hold-label").textContent = "松开发送";
@@ -725,6 +741,10 @@ async function startRecording() {
 }
 
 async function stopRecordingAndSend() {
+  if (state.recordingPending) {
+    state.recordingCancelled = true;
+    return;
+  }
   if (!state.recording) return;
   state.recording = false;
   holdBtn.setAttribute("aria-pressed", "false");
@@ -777,6 +797,11 @@ async function stopRecordingAndSend() {
 function bindHold() {
   const start = (e) => {
     e.preventDefault();
+    try {
+      holdBtn.setPointerCapture?.(e.pointerId);
+    } catch (_) {
+      /* ignore */
+    }
     startRecording();
   };
   const end = (e) => {
@@ -786,9 +811,7 @@ function bindHold() {
   holdBtn.addEventListener("pointerdown", start);
   holdBtn.addEventListener("pointerup", end);
   holdBtn.addEventListener("pointercancel", end);
-  holdBtn.addEventListener("pointerleave", (e) => {
-    if (state.recording) end(e);
-  });
+  holdBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 }
 
 textForm.addEventListener("submit", (e) => {
@@ -1210,6 +1233,10 @@ ownerTokenBtn?.addEventListener("click", async () => {
 });
 
 bindHold();
+
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
 
 // The gate is the only way in on a self-hosted box; wire it before the first
 // refreshViewer() so an unauthenticated visit lands on a usable form.
