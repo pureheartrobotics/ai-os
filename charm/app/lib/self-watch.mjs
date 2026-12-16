@@ -15,6 +15,7 @@
  */
 import { sendConfig, sendMail } from "./mail-send.mjs";
 import { ownerWorkspaceKey } from "./owner.mjs";
+import { runAs } from "./tenant-context.mjs";
 import { watchdogHealth } from "./watchdog-health.mjs";
 
 /** 持续停摆时的重复提醒间隔。和 watchdog 自己用的一致。 */
@@ -91,10 +92,13 @@ export async function checkSelfWatch({ now = Date.now(), file, notify = sendAler
 async function sendAlert(subject, body) {
   const config = sendConfig();
   if (!config.configured) return false;
-  const result = await sendMail(ownerWorkspaceKey(), {
-    to: config.user,
-    subject,
-    body,
-  });
+  const ownerKey = ownerWorkspaceKey();
+  const result = await runAs(ownerKey, () =>
+    sendMail(ownerKey, {
+      to: config.user,
+      subject,
+      body,
+    })
+  );
   return Boolean(result && result.ok);
 }

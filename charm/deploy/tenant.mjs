@@ -68,6 +68,18 @@ function dbNameFor(id) {
   return `charm_${id.replace(/-/g, "_")}`;
 }
 
+function publicDomain() {
+  const fromEnv = String(process.env.CHARM_PUBLIC_DOMAIN || "").trim();
+  if (fromEnv) return fromEnv;
+  const conf = "/etc/nginx/conf.d/charm-web.conf";
+  if (existsSync(conf)) {
+    const text = readFileSync(conf, "utf8");
+    const m = /server_name\s+([a-z0-9.-]+\.[a-z]{2,})\b/i.exec(text);
+    if (m) return m[1];
+  }
+  return "charm.phznj.cn";
+}
+
 function existingIds() {
   if (!existsSync(TENANT_DIR)) return [];
   return readdirSync(TENANT_DIR)
@@ -512,10 +524,11 @@ async function create(id, { name = "", port = 0, tz = "480", mailUser = "", mail
   // 6) 生成 nginx 租户路由并重载，外部入口立刻可用
   await syncNginx();
 
+  const domain = publicDomain();
   console.log("");
   console.log(`租户 ${id} 已创建`);
-  console.log(`  网页   /u/${id}/ （本机 http://127.0.0.1:${app}/）`);
-  console.log(`  语音   /xiaozhi/${id}/v1/ （本机 ws://127.0.0.1:${gw}/xiaozhi/v1/）`);
+  console.log(`  网页   https://${domain}/u/${id}/ （本机 http://127.0.0.1:${app}/）`);
+  console.log(`  语音   wss://${domain}/xiaozhi/${id}/v1/ （本机 ws://127.0.0.1:${gw}/xiaozhi/v1/）`);
   console.log(`  令牌   ${ownerToken}`);
   console.log(`         （这是唯一一次打印。文件在 ${envPath}，600 权限。）`);
 }
@@ -526,6 +539,7 @@ function list() {
     console.log("还没有租户。");
     return;
   }
+  const domain = publicDomain();
   for (const id of ids) {
     const env = readEnvFile(tenantEnvPath(id));
     let appState = "?";
@@ -543,10 +557,11 @@ function list() {
     const keyState = (env.DEEPSEEK_API_KEY || "").trim() ? "有" : "缺";
     const dbMatch = /\/([a-z0-9_]+)(?:\?|$)/.exec(env.DATABASE_URL || "");
     const actualDb = dbMatch ? dbMatch[1] : dbNameFor(id);
+    const url = id === "default" ? `https://${domain}/` : `https://${domain}/u/${id}/`;
     console.log(
       `${id.padEnd(14)} app=${String(env.PORT || "?").padEnd(6)}(${appState.padEnd(8)}) ` +
         `gw=${String(env.CHARM_GATEWAY_PORT || "?").padEnd(6)}(${gwState.padEnd(8)}) ` +
-        `key=${keyState} db=${actualDb}`
+        `key=${keyState} db=${actualDb} url=${url}`
     );
   }
 }
