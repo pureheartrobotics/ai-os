@@ -21,6 +21,8 @@ class WsClient {
  public:
   bool connect(const char* host, uint16_t port, const char* path, const char* ca,
                const char* bearer, const char* deviceId) {
+    _tls.stop();
+    _len = 0;
     _tls.setCACert(ca);
     _tls.setTimeout(15000);
     if (!_tls.connect(host, port)) {
