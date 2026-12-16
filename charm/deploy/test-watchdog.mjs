@@ -405,3 +405,72 @@ test("low disk alerts", async () => {
     b.close();
   }
 });
+
+test("real sendAlert runs inside runAs(ownerKey) and survives sendMail exceptions without spamming", async () => {
+  // 真实踩过的坑：打开 RLS 后，sendMail 写 charm_mail_sent 必须有 currentSpeaker()；
+  // 此前没包 runAs 导致 SMTP 已发但写库抛 42501，watchdog 崩在 saveState 之前，每 5 分钟重发一封。
+  const fakeApp = path.join(dir, "fake-app");
+  const fakeLib = path.join(fakeApp, "lib");
+  await mkdir(fakeLib, { recursive: true });
+  await writeFile(
+    path.join(fakeLib, "tenant-context.mjs"),
+    `import { AsyncLocalStorage } from "node:async_hooks";
+const s = new AsyncLocalStorage();
+export const runAs = (k, fn) => s.run(k, fn);
+export const currentSpeaker = () => s.getStore() || "";
+`
+  );
+  await writeFile(
+    path.join(fakeLib, "owner.mjs"),
+    `export const ownerWorkspaceKey = () => "ws_owner_test";\n`
+  );
+  const speakerLog = path.join(dir, "speaker-seen.txt");
+  await writeFile(
+    path.join(fakeLib, "mail-send.mjs"),
+    `import { writeFileSync } from "node:fs";
+import { currentSpeaker } from "./tenant-context.mjs";
+export const sendConfig = () => ({ configured: true, user: "op@example.com" });
+export async function sendMail(userKey) {
+  writeFileSync(${JSON.stringify(speakerLog)}, JSON.stringify({ userKey, speaker: currentSpeaker() }));
+  if (process.env.FAKE_THROW === "1") throw new Error("42501 simulated rls error");
+  return { ok: true };
+}
+`
+  );
+
+  const a = await startProbe(18844, false);
+  const b = await startProbe(18845, true);
+  await freshBackup();
+  const statePath = path.join(dir, "state-rls-throw.json");
+  try {
+    // 1) 即使 sendMail 抛异常，也必须落盘 watchdog.json，下一轮不重复发信。
+    const first = await runWatchdog({
+      CHARM_WATCHDOG_DRY_RUN: "0",
+      CHARM_APP_DIR: fakeApp,
+      FAKE_THROW: "1",
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18844/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18845/health",
+      CHARM_WATCHDOG_STATE: statePath,
+    });
+    assert.equal(first.code, 1, "发信异常不应以退出码 2 崩掉跳过 saveState");
+    const seen = JSON.parse(await readFile(speakerLog, "utf8"));
+    assert.equal(seen.userKey, "ws_owner_test");
+    assert.equal(seen.speaker, "ws_owner_test", "sendMail 必须在 runAs(ownerKey) 上下文内执行");
+    const saved = JSON.parse(await readFile(statePath, "utf8"));
+    assert.equal(saved.failing, true);
+    assert.ok(saved.lastNotifiedAt > 0, "必须记录 lastNotifiedAt 防止 5 分钟循环轰炸");
+
+    const second = await runWatchdog({
+      CHARM_WATCHDOG_DRY_RUN: "0",
+      CHARM_APP_DIR: fakeApp,
+      FAKE_THROW: "1",
+      CHARM_SERVER_HEALTH: "http://127.0.0.1:18844/health",
+      CHARM_GATEWAY_HEALTH: "http://127.0.0.1:18845/health",
+      CHARM_WATCHDOG_STATE: statePath,
+    });
+    assert.match(second.err, /本轮不重复发信/);
+  } finally {
+    a.close();
+    b.close();
+  }
+});

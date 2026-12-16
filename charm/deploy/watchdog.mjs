@@ -190,24 +190,37 @@ async function sendAlert(subject, body) {
   }
 
   // 动态导入，让「没有邮件配置」时也能跑完检查（只是不发信）。
-  const { sendMail, sendConfig } = await import(path.join(APP, "lib", "mail-send.mjs"));
-  const { ownerWorkspaceKey } = await import(path.join(APP, "lib", "owner.mjs"));
+  try {
+    const { sendMail, sendConfig } = await import(path.join(APP, "lib", "mail-send.mjs"));
+    const { ownerWorkspaceKey } = await import(path.join(APP, "lib", "owner.mjs"));
+    const { runAs } = await import(path.join(APP, "lib", "tenant-context.mjs"));
 
-  const config = sendConfig();
-  if (!config.configured) {
-    console.error("[watchdog] 邮件未配置，无法发告警：", config.reason);
+    const config = sendConfig();
+    if (!config.configured) {
+      console.error("[watchdog] 邮件未配置，无法发告警：", config.reason);
+      return false;
+    }
+    // sendMail 写 charm_mail_sent 审计记录受 RLS 约束，必须带上所有者身份上下文；
+    // 缺少 runAs 时 SMTP 已发出但写库抛 42501，导致未落盘 watchdog.json 而每 5 分钟重复发信。
+    const ownerKey = ownerWorkspaceKey();
+    const result = await runAs(ownerKey, () =>
+      sendMail(ownerKey, {
+        to: config.user,
+        subject,
+        body,
+      })
+    );
+    if (!result.ok) {
+      console.error("[watchdog] 发信失败：", result.reason);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    // 兜底：无论邮件或审计写库发生什么异常，都不允许跳过后面的 saveState()，
+    // 否则状态文件永远停在旧时间并陷入每 5 分钟轰炸邮箱的死循环。
+    console.error("[watchdog] 发信异常：", e?.message || e);
     return false;
   }
-  const result = await sendMail(ownerWorkspaceKey(), {
-    to: config.user,
-    subject,
-    body,
-  });
-  if (!result.ok) {
-    console.error("[watchdog] 发信失败：", result.reason);
-    return false;
-  }
-  return true;
 }
 
 async function main() {

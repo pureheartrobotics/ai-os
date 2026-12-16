@@ -58,6 +58,15 @@ else
 	exit 1
 fi
 
+echo "== 配置自动续期与 reload hook"
+install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
+cat >/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh <<'EOF'
+#!/bin/sh
+systemctl reload nginx
+EOF
+chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+systemctl enable --now certbot-renew.timer >/dev/null 2>&1 || true
+
 echo "== 验证"
 curl -fsS --max-time 10 "https://$DOMAIN/" -o /dev/null && echo "  https://$DOMAIN/ 可访问"
 curl -s --max-time 10 "https://$DOMAIN/v1/me" | head -c 120 || true

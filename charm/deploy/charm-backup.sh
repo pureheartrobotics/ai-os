@@ -21,7 +21,7 @@ cd /
 DEST="${1:?用法: charm-backup <目标目录> [保留天数]}"
 KEEP_DAYS="${2:-14}"
 
-if [[ -z "${DATABASE_URL:-}" ]]; then
+if [[ -z "${BACKUP_DATABASE_URL:-}" && -z "${DATABASE_URL:-}" ]]; then
 	if [[ -r /etc/charm/charm.env ]]; then
 		# shellcheck disable=SC1091
 		set -a
@@ -30,7 +30,7 @@ if [[ -z "${DATABASE_URL:-}" ]]; then
 	fi
 fi
 
-if [[ -z "${DATABASE_URL:-}" ]]; then
+if [[ -z "${BACKUP_DATABASE_URL:-}" && -z "${DATABASE_URL:-}" ]]; then
 	echo "charm-backup: DATABASE_URL 未设置，也没有可读的 /etc/charm/charm.env" >&2
 	exit 1
 fi
@@ -45,8 +45,39 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# 生产库开了 FORCE ROW LEVEL SECURITY，应用角色（charm）刻意不带 BYPASSRLS：
+# 直接用应用角色跑 pg_dump 会被 RLS 策略拒掉（带 --enable-row-security 则会导出空表）。
+# 正确做法是由 root 通过本地 peer 身份以 postgres 导出（不把 BYPASSRLS 凭据写进应用可读的 env），
+# 或由调用方显式传 BACKUP_DATABASE_URL（托管/远程库场景）。
+dump_local_as_postgres() {
+	local url="$1"
+	local no_query="${url%%\?*}"
+	local after_scheme="${no_query#*://}"
+	local hostport="${after_scheme%%/*}"
+	hostport="${hostport##*@}"
+	local host="${hostport%:*}"
+	local dbname="${after_scheme#*/}"
+	if [[ -z "$dbname" || "$dbname" == "$after_scheme" ]]; then
+		return 1
+	fi
+	case "$host" in
+		127.0.0.1|localhost|"::1"|"[::1]") ;;
+		*) return 1 ;;
+	esac
+	command -v sudo >/dev/null 2>&1 || return 1
+	id postgres >/dev/null 2>&1 || return 1
+	# 用重定向写 $TMP，postgres 用户不必对 0700 charm:charm 的备份目录有写权限。
+	sudo -u postgres pg_dump --dbname="$dbname" --format=custom --no-owner >"$TMP"
+}
+
 echo "charm-backup: dumping to $FILE"
-pg_dump --dbname="$DATABASE_URL" --format=custom --no-owner --file="$TMP"
+if [[ -n "${BACKUP_DATABASE_URL:-}" ]]; then
+	pg_dump --dbname="$BACKUP_DATABASE_URL" --format=custom --no-owner --file="$TMP"
+elif [[ "$(id -u)" -eq 0 && "${CHARM_BACKUP_USE_POSTGRES:-1}" != "0" ]] && dump_local_as_postgres "$DATABASE_URL"; then
+	:
+else
+	pg_dump --dbname="$DATABASE_URL" --format=custom --no-owner --file="$TMP"
+fi
 
 # A dump that cannot be listed is not a backup. Check before publishing the name.
 if ! pg_restore --list "$TMP" >/dev/null 2>&1; then
@@ -57,8 +88,16 @@ fi
 mv "$TMP" "$FILE"
 chmod 600 "$FILE"
 
-# 只在当前用户拥有目标目录时清理，避免动到别人的文件。
-if [[ -O "$DEST" ]]; then
+# root 跑出来的备份改回目标目录属主（通常是 charm:charm），watchdog 以 charm 身份才读得到。
+if [[ "$(id -u)" -eq 0 ]]; then
+	dest_owner="$(stat -c '%u:%g' "$DEST" 2>/dev/null || true)"
+	if [[ -n "$dest_owner" ]]; then
+		chown "$dest_owner" "$FILE"
+	fi
+fi
+
+# 只在当前用户拥有目标目录（或以 root 定时备份）时清理，避免动到别人的文件。
+if [[ -O "$DEST" || "$(id -u)" -eq 0 ]]; then
 	find "$DEST" -maxdepth 1 -name 'charm-*.dump' -type f -mtime "+$KEEP_DAYS" -print -delete
 fi
 
